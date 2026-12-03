@@ -260,6 +260,26 @@
   .t-empty { padding:2rem 1rem; text-align:center; color:var(--muted); }
   .hbar { display:inline-block; height:10px; background:var(--orange); border-radius:3px; vertical-align:middle; margin-left:0.5rem; }
   @media (max-width: 700px) { .t-kpis { grid-template-columns:1fr 1fr; } .t-label { min-width:9rem; } .tabs { width:100%; } }
+
+  .t-legend { font-size:0.85rem; color:var(--muted); margin-bottom:1rem; line-height:1.9; }
+  .pill { display:inline-block; min-width:3.1rem; text-align:center; padding:0.12rem 0.55rem; border-radius:999px; font-family:'DM Mono',monospace; font-weight:700; font-size:0.9rem; }
+  .pill.hi { background:var(--green-bg); color:var(--green); }
+  .pill.lo { background:var(--red-bg); color:var(--red); }
+  .pill.mid { background:var(--surface2); color:var(--text); border:1px solid var(--border); }
+  .pill.na { background:transparent; color:var(--muted); font-weight:500; border:1px dashed var(--border-strong); }
+  .dept-kpis { font-family:'DM Sans',sans-serif; font-size:0.9rem; letter-spacing:0; font-weight:500; color:var(--muted); }
+  .dept-kpis b { color:var(--text); font-weight:700; }
+  table.tt td.rk { width:2rem; color:var(--muted); font-family:'DM Mono',monospace; font-weight:500; text-align:center; padding-right:0; }
+  table.tt th.rk { text-align:center; cursor:default; }
+  #t-panels table.tt th:nth-child(2) { text-align:left; }
+  table.tt td.nm { text-align:left; font-family:'DM Sans',sans-serif; font-weight:700; white-space:normal; min-width:11rem; }
+  table.tt td.nm small { font-family:'DM Sans',sans-serif; }
+  table.tt td.nm .tiers { font-family:'DM Mono',monospace; font-size:0.74rem; color:var(--muted); font-weight:400; }
+  table.tt td.cb { min-width:9rem; }
+  .cbar { height:6px; background:var(--orange); border-radius:3px; margin-top:4px; margin-left:auto; }
+  .up { color:var(--green); font-weight:700; } .dn { color:var(--red); font-weight:700; }
+  table.tt tr.lowrow td { background:#FFFBFA; }
+  @media (max-width:700px){ .dept-kpis { display:block; width:100%; } }
 </style>
 </head>
 <body>
@@ -645,6 +665,7 @@
       <button data-m="day" onclick="tSetMode('day')">Day</button>
       <button data-m="week" class="on" onclick="tSetMode('week')">Week</button>
       <button data-m="month" onclick="tSetMode('month')">Month</button>
+      <button data-m="q" onclick="tSetMode('q')">90 Days</button>
     </div>
     <button class="nav-btn" onclick="tNav(-1)">◀</button>
     <div class="t-label" id="t-label">—</div>
@@ -653,15 +674,14 @@
     <span id="t-status" style="color:var(--muted);font-size:0.9rem;"></span>
   </div>
   <div class="t-kpis">
-    <div class="t-kpi"><div class="l">Team Close Rate</div><div class="v o" id="tk-close">—</div></div>
+    <div class="t-kpi"><div class="l">Company Close Rate</div><div class="v o" id="tk-close">—</div></div>
     <div class="t-kpi"><div class="l">Jobs Ran</div><div class="v" id="tk-jobs">0</div></div>
     <div class="t-kpi"><div class="l">Sold $</div><div class="v" id="tk-sold">$0</div></div>
     <div class="t-kpi"><div class="l">Combo $</div><div class="v g" id="tk-combo">$0</div></div>
   </div>
-  <div class="t-card">
-    <h3>Technician Scorecard <span style="font-family:'DM Sans',sans-serif;font-size:0.8rem;letter-spacing:0;color:var(--muted);font-weight:400;">Close rate = jobs with a sale ÷ jobs run. Combo $ = completed $ + sales credited to the seller.</span></h3>
-    <div class="t-wrap"><table class="tt" id="t-table"></table></div>
-  </div>
+  <div class="t-legend">Close rate = jobs with a sale ÷ jobs run (maintenance, repair and estimates). Combo $ = completed $ on their jobs + sales credited to them as seller. Shading compares each tech to their own department's average:
+    <span class="pill hi">above</span> <span class="pill mid">near</span> <span class="pill lo">below</span> <span class="pill na">under 5 jobs</span></div>
+  <div id="t-panels"></div>
   <div class="t-card">
     <h3>History <select id="t-sel" onchange="T.sel=this.value;tRenderHist()"></select></h3>
     <div class="t-wrap"><table class="tt" id="t-hist"></table></div>
@@ -1098,28 +1118,39 @@ window.addEventListener('DOMContentLoaded', () => {
 });
 
 // ═══════════════ TECHNICIANS TAB ═══════════════
-const T = { mode:'week', anchor:null, rows:null, sel:'__team', sort:'combo', dir:-1, loading:false };
+const T = { mode:'week', anchor:null, rows:null, sel:'__all', sort:'combo', dir:-1, loading:false, err:'' };
+const OTHER='(Other sellers)', MIN_JOBS=5, BAND=0.05;
+const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 function tpd(s){ const a=s.split('-').map(Number); return new Date(a[0],a[1]-1,a[2],12); }
 function tfd(d){ return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
 function tAdd(s,n){ const d=tpd(s); d.setDate(d.getDate()+n); return tfd(d); }
 function tWeekStart(s){ const d=tpd(s); d.setDate(d.getDate()-((d.getDay()+6)%7)); return tfd(d); }
+function tMonthRange(s){ const d=tpd(s); return [tfd(new Date(d.getFullYear(),d.getMonth(),1,12)), tfd(new Date(d.getFullYear(),d.getMonth()+1,0,12))]; }
 function tRange(mode,a){
   if(mode==='day') return [a,a];
   if(mode==='week'){ const w=tWeekStart(a); return [w,tAdd(w,6)]; }
-  const d=tpd(a); return [tfd(new Date(d.getFullYear(),d.getMonth(),1,12)), tfd(new Date(d.getFullYear(),d.getMonth()+1,0,12))];
+  if(mode==='q') return [tAdd(a,-89),a];
+  return tMonthRange(a);
 }
-const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+function tPrevRange(mode,rg){
+  if(mode==='day') return [tAdd(rg[0],-1),tAdd(rg[0],-1)];
+  if(mode==='week') return [tAdd(rg[0],-7),tAdd(rg[0],-1)];
+  if(mode==='q') return [tAdd(rg[0],-90),tAdd(rg[0],-1)];
+  return tMonthRange(tAdd(rg[0],-1));
+}
 function tPretty(s){ const d=tpd(s); return MON[d.getMonth()]+' '+d.getDate(); }
 function tLabel(){
   const r=tRange(T.mode,T.anchor);
   if(T.mode==='day'){ const d=tpd(T.anchor); return ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][d.getDay()]+' '+tPretty(T.anchor)+', '+d.getFullYear(); }
-  if(T.mode==='week') return tPretty(r[0])+' – '+tPretty(r[1])+', '+tpd(r[1]).getFullYear();
-  const d=tpd(T.anchor); return ['January','February','March','April','May','June','July','August','September','October','November','December'][d.getMonth()]+' '+d.getFullYear();
+  if(T.mode==='month'){ const d=tpd(T.anchor); return ['January','February','March','April','May','June','July','August','September','October','November','December'][d.getMonth()]+' '+d.getFullYear(); }
+  return tPretty(r[0])+' – '+tPretty(r[1])+', '+tpd(r[1]).getFullYear();
 }
 function tSetMode(m){ T.mode=m; document.querySelectorAll('#t-seg button').forEach(b=>b.classList.toggle('on',b.dataset.m===m)); tRender(); }
-function tNav(dir){ T.userNav=true;
+function tNav(dir){
+  T.userNav=true;
   if(T.mode==='day') T.anchor=tAdd(T.anchor,dir);
   else if(T.mode==='week') T.anchor=tAdd(T.anchor,7*dir);
+  else if(T.mode==='q') T.anchor=tAdd(T.anchor,30*dir);
   else { const d=tpd(T.anchor); d.setDate(1); d.setMonth(d.getMonth()+dir); T.anchor=tfd(d); }
   tRender();
 }
@@ -1141,7 +1172,7 @@ async function tLoad(force){
     if(j.status==='error') throw new Error(j.message||'error');
     if(!Array.isArray(j.rows)) throw new Error('OLD_SCRIPT');
     T.rows=j.rows; st.textContent=''; T.err='';
-    if(!T.userNav && T.rows.length){ const last=T.rows.reduce((m,x)=>x[0]>m?x[0]:m,''); T.anchor=last; }
+    if(!T.userNav && T.rows.length){ T.anchor=T.rows.reduce((m,x)=>x[0]>m?x[0]:m,''); }
   }catch(e){
     T.err = e.message==='OLD_SCRIPT'
       ? 'The Google Apps Script is still the old version, so it does not know how to send technician data yet. In the Sheet: Extensions → Apps Script → paste the new Code.gs → Deploy → Manage deployments → pencil → Version: New version → Deploy. Then press Refresh here.'
@@ -1150,63 +1181,105 @@ async function tLoad(force){
   }
   T.loading=false; tRender();
 }
+const tN=x=>+x||0;
 function tAgg(rows){
-  const a={mran:0,msold:0,rran:0,rsold:0,eran:0,esold:0,warr:0,gb:0,comp:0,sold:0,combo:0};
-  rows.forEach(r=>{ a.mran+=+r[3]||0;a.msold+=+r[4]||0;a.rran+=+r[5]||0;a.rsold+=+r[6]||0;a.eran+=+r[7]||0;a.esold+=+r[8]||0;a.warr+=+r[9]||0;a.gb+=+r[10]||0;a.comp+=+r[11]||0;a.sold+=+r[12]||0;a.combo+=+r[13]||0; });
-  a.ran=a.mran+a.rran+a.eran; a.won=a.msold+a.rsold+a.esold; return a;
+  const a={mran:0,msold:0,rran:0,rsold:0,eran:0,esold:0,warr:0,gb:0,comp:0,sold:0,combo:0,t10r:0,t10s:0,t59r:0,t59s:0,t14r:0,t14s:0,ptr:0,pts:0};
+  rows.forEach(r=>{ a.mran+=tN(r[3]);a.msold+=tN(r[4]);a.rran+=tN(r[5]);a.rsold+=tN(r[6]);a.eran+=tN(r[7]);a.esold+=tN(r[8]);a.warr+=tN(r[9]);a.gb+=tN(r[10]);a.comp+=tN(r[11]);a.sold+=tN(r[12]);a.combo+=tN(r[13]);
+    a.t10r+=tN(r[14]);a.t10s+=tN(r[15]);a.t59r+=tN(r[16]);a.t59s+=tN(r[17]);a.t14r+=tN(r[18]);a.t14s+=tN(r[19]);a.ptr+=tN(r[20]);a.pts+=tN(r[21]); });
+  a.ran=a.mran+a.rran+a.eran; a.won=a.msold+a.rsold+a.esold; a.close=a.ran>0?a.won/a.ran:null; return a;
 }
 const tPct=(s,r)=> r>0 ? Math.round(s/r*100)+'%' : '—';
 const tMoney=n=>'$'+Math.round(n).toLocaleString();
 const tEsc=x=>String(x).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-function tCell(s,r){ return r>0 ? '<b>'+tPct(s,r)+'</b><small>'+s+' of '+r+'</small>' : '<span style="color:var(--muted)">—</span>'; }
-const OTHER='(Other sellers)';
+const tDept=team=> /plumb/i.test(team||'') ? 'Plumbing' : 'HVAC';
+function tTypeCell(s,r){ return r>0 ? '<b>'+tPct(s,r)+'</b><small>'+s+' of '+r+'</small>' : '<span style="color:var(--muted)">—</span>'; }
+function tGroup(rows){
+  const by={}; rows.filter(r=>r[1]!==OTHER).forEach(r=>{ const k=r[1]; (by[k]=by[k]||{name:k,team:r[2],rows:[]}).rows.push(r); });
+  return by;
+}
+function tPanel(dept,list,prevBy,avg,tot){
+  const maxCombo=Math.max(1,...list.map(x=>x.combo));
+  const th=(key,label)=>'<th class="'+(T.sort===key?'on':'')+'" onclick="tSort(\''+key+'\')">'+label+(T.sort===key?(T.dir<0?' ▼':' ▲'):'')+'</th>';
+  let h='<div class="t-card"><h3>'+dept+' <span class="dept-kpis">'+list.length+' techs · close rate <b>'+tPct(tot.won,tot.ran)+'</b> · jobs <b>'+tot.ran+'</b> · sold <b>'+tMoney(tot.sold)+'</b> · combo <b>'+tMoney(tot.combo)+'</b></span></h3><div class="t-wrap"><table class="tt"><tr><th class="rk">#</th>'+th('name','Technician')+th('close','Close %')+th('ran','Jobs')+th('mclose','Maintenance')+th('rclose','Repair')+th('eclose','Estimates')+th('trend','vs last')+th('comp','Completed $')+th('sold','Sold $')+th('combo','Combo $')+'</tr>';
+  if(!list.length) h+='<tr><td colspan="11" class="t-empty">No '+dept+' activity in this period.</td></tr>';
+  list.forEach((x,i)=>{
+    let cls='na'; if(x.ran>=MIN_JOBS && avg!==null){ cls = x.close>=avg+BAND?'hi' : x.close<=avg-BAND?'lo' : 'mid'; }
+    let tiers='';
+    if(dept==='HVAC' && (x.t10r+x.t59r+x.t14r+x.ptr)>0){
+      tiers='<div class="tiers">10+ '+tPct(x.t10s,x.t10r)+' · 5-9 '+tPct(x.t59s,x.t59r)+' · 1-4 '+tPct(x.t14s,x.t14r)+' · Parts '+tPct(x.pts,x.ptr)+'</div>';
+    }
+    let trend='<span style="color:var(--muted)">—</span>';
+    if(x.trend!==null) trend = x.trend>=0.005 ? '<span class="up">▲ '+Math.round(x.trend*100)+' pts</span>' : x.trend<=-0.005 ? '<span class="dn">▼ '+Math.abs(Math.round(x.trend*100))+' pts</span>' : '<span style="color:var(--muted)">±0</span>';
+    h+='<tr'+(cls==='lo'?' class="lowrow"':'')+'><td class="rk">'+(i+1)+'</td><td class="nm">'+tEsc(x.name)+'<small>'+tEsc(x.team)+'</small>'+tiers+'</td>'
+      +'<td><span class="pill '+cls+'">'+(x.close===null?'—':Math.round(x.close*100)+'%')+'</span><small>'+x.won+' of '+x.ran+'</small></td><td>'+x.ran+'</td>'
+      +'<td>'+tTypeCell(x.msold,x.mran)+'</td><td>'+tTypeCell(x.rsold,x.rran)+'</td><td>'+tTypeCell(x.esold,x.eran)+'</td><td>'+trend+'</td>'
+      +'<td>'+tMoney(x.comp)+'</td><td>'+tMoney(x.sold)+'</td><td class="cb big">'+tMoney(x.combo)+'<div class="cbar" style="width:'+Math.max(2,Math.round(x.combo/maxCombo*100))+'%"></div></td></tr>';
+  });
+  h+='<tr class="tot"><td></td><td class="nm">'+dept+' total</td><td><b>'+tPct(tot.won,tot.ran)+'</b><small>'+tot.won+' of '+tot.ran+'</small></td><td>'+tot.ran+'</td><td>'+tTypeCell(tot.msold,tot.mran)+'</td><td>'+tTypeCell(tot.rsold,tot.rran)+'</td><td>'+tTypeCell(tot.esold,tot.eran)+'</td><td></td><td>'+tMoney(tot.comp)+'</td><td>'+tMoney(tot.sold)+'</td><td>'+tMoney(tot.combo)+'</td></tr></table></div></div>';
+  return h;
+}
 function tRender(){
   document.getElementById('t-label').textContent=tLabel();
-  const rg=tRange(T.mode,T.anchor);
-  const rows=(T.rows||[]).filter(r=>r[0]>=rg[0]&&r[0]<=rg[1]);
-  const techRows=rows.filter(r=>r[1]!==OTHER), otherRows=rows.filter(r=>r[1]===OTHER);
-  const by={}; techRows.forEach(r=>{ (by[r[1]]=by[r[1]]||{team:r[2],rows:[]}).rows.push(r); });
-  let list=Object.keys(by).map(n=>Object.assign({name:n,team:by[n].team},tAgg(by[n].rows)));
-  list.forEach(x=>{ x.close=x.ran>0?x.won/x.ran:-1; x.mclose=x.mran?x.msold/x.mran:-1; x.rclose=x.rran?x.rsold/x.rran:-1; x.eclose=x.eran?x.esold/x.eran:-1; x.wg=x.warr+x.gb; });
-  const k=T.sort; list.sort((a,b)=> k==='name' ? T.dir*-1*a.name.localeCompare(b.name) : T.dir*((a[k]||0)-(b[k]||0)) );
-  const tot=tAgg(techRows), oth=tAgg(otherRows);
-  const grand=tot.combo+oth.combo;
-  document.getElementById('tk-close').textContent=tPct(tot.won,tot.ran);
-  document.getElementById('tk-jobs').textContent=tot.ran;
-  document.getElementById('tk-sold').textContent=tMoney(tot.sold+oth.sold);
-  document.getElementById('tk-combo').textContent=tMoney(grand);
-  const th=(key,label)=>'<th class="'+(T.sort===key?'on':'')+'" onclick="tSort(\''+key+'\')">'+label+(T.sort===key?(T.dir<0?' ▼':' ▲'):'')+'</th>';
-  let h='<tr>'+th('name','Technician')+th('close','Close %')+th('ran','Jobs Ran')+th('mclose','Maintenance')+th('rclose','Repair')+th('eclose','Estimates')+th('wg','Warr / Go-Back')+th('comp','Completed $')+th('sold','Sold $')+th('combo','Combo $')+'</tr>';
-  if(!list.length){ h+='<tr><td colspan="10" class="t-empty">'+(T.err?'<b style="color:var(--red)">'+tEsc(T.err)+'</b>':'No technician data for this period yet. Each morning the 6 AM sync posts the previous day\'s numbers.')+'</td></tr>'; }
-  list.forEach(x=>{
-    h+='<tr><td>'+tEsc(x.name)+'<small>'+tEsc(x.team)+'</small></td><td>'+tCell(x.won,x.ran)+'</td><td>'+x.ran+'</td><td>'+tCell(x.msold,x.mran)+'</td><td>'+tCell(x.rsold,x.rran)+'</td><td>'+tCell(x.esold,x.eran)+'</td><td>'+x.warr+' / '+x.gb+'</td><td>'+tMoney(x.comp)+'</td><td>'+tMoney(x.sold)+'</td><td class="big">'+tMoney(x.combo)+'</td></tr>';
+  const rg=tRange(T.mode,T.anchor), pg=tPrevRange(T.mode,rg);
+  const all=T.rows||[];
+  const rows=all.filter(r=>r[0]>=rg[0]&&r[0]<=rg[1]);
+  const prows=all.filter(r=>r[0]>=pg[0]&&r[0]<=pg[1]);
+  const by=tGroup(rows), pby=tGroup(prows);
+  const oth=tAgg(rows.filter(r=>r[1]===OTHER));
+  const depts={HVAC:[],Plumbing:[]};
+  Object.keys(by).forEach(n=>{
+    const g=by[n], a=tAgg(g.rows), pa=pby[n]?tAgg(pby[n].rows):null;
+    a.name=n; a.team=g.team; a.dept=tDept(g.team);
+    a.trend=(pa && pa.ran>=MIN_JOBS && a.ran>=MIN_JOBS) ? a.close-pa.close : null;
+    a.mclose=a.mran?a.msold/a.mran:-1; a.rclose=a.rran?a.rsold/a.rran:-1; a.eclose=a.eran?a.esold/a.eran:-1;
+    if(a.close===null) a.close=null;
+    depts[a.dept].push(a);
   });
-  if(list.length){
-    h+='<tr class="tot"><td>Team total</td><td>'+tCell(tot.won,tot.ran)+'</td><td>'+tot.ran+'</td><td>'+tCell(tot.msold,tot.mran)+'</td><td>'+tCell(tot.rsold,tot.rran)+'</td><td>'+tCell(tot.esold,tot.eran)+'</td><td>'+tot.warr+' / '+tot.gb+'</td><td>'+tMoney(tot.comp)+'</td><td>'+tMoney(tot.sold)+'</td><td>'+tMoney(tot.combo)+'</td></tr>';
-    if(oth.sold>0) h+='<tr class="oth"><td>Sold by install / other staff<small>credited to the seller, not on the roster</small></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td>'+tMoney(oth.sold)+'</td><td>'+tMoney(oth.combo)+'</td></tr>';
-    h+='<tr class="tot"><td>Grand total</td><td colspan="7"></td><td>'+tMoney(tot.sold+oth.sold)+'</td><td>'+tMoney(grand)+'</td></tr>';
-  }
-  document.getElementById('t-table').innerHTML=h;
+  const sortKey=T.sort;
+  const val=(x)=> sortKey==='close' ? (x.close===null?-1:x.close) : sortKey==='trend' ? (x.trend===null?-9:x.trend) : (x[sortKey]||0);
+  let html='', allTot=tAgg([]);
+  const totals={};
+  ['HVAC','Plumbing'].forEach(d=>{
+    const list=depts[d];
+    list.sort((a,b)=> sortKey==='name' ? -T.dir*a.name.localeCompare(b.name) : T.dir*(val(a)-val(b)));
+    const tot=tAgg(list.map(x=>[,,,x.mran,x.msold,x.rran,x.rsold,x.eran,x.esold,x.warr,x.gb,x.comp,x.sold,x.combo,x.t10r,x.t10s,x.t59r,x.t59s,x.t14r,x.t14s,x.ptr,x.pts]));
+    totals[d]=tot;
+    html+=tPanel(d,list,pby,tot.close,tot);
+  });
+  const g={ran:totals.HVAC.ran+totals.Plumbing.ran, won:totals.HVAC.won+totals.Plumbing.won, sold:totals.HVAC.sold+totals.Plumbing.sold+oth.sold, combo:totals.HVAC.combo+totals.Plumbing.combo+oth.combo};
+  if(oth.sold>0) html+='<div class="t-legend">Also sold <b>'+tMoney(oth.sold)+'</b> by install crews and other staff not on the roster (credited to the seller, included in company Sold $ and Combo $ above).</div>';
+  if(!rows.length) html='<div class="t-card"><div class="t-empty">'+(T.err?'<b style="color:var(--red)">'+tEsc(T.err)+'</b>':'No technician data for this period.')+'</div></div>';
+  document.getElementById('t-panels').innerHTML=html;
+  document.getElementById('tk-close').textContent=tPct(g.won,g.ran);
+  document.getElementById('tk-jobs').textContent=g.ran;
+  document.getElementById('tk-sold').textContent=tMoney(g.sold);
+  document.getElementById('tk-combo').textContent=tMoney(g.combo);
   // history dropdown
   const sel=document.getElementById('t-sel');
-  const names=[...new Set((T.rows||[]).filter(r=>r[1]!==OTHER).map(r=>r[1]))].sort();
-  sel.innerHTML='<option value="__team">Whole team</option>'+names.map(n=>'<option value="'+tEsc(n)+'"'+(T.sel===n?' selected':'')+'>'+tEsc(n)+'</option>').join('');
-  sel.value = names.includes(T.sel)||T.sel==='__team' ? T.sel : '__team';
+  const names={HVAC:[],Plumbing:[]}; const seen={};
+  all.filter(r=>r[1]!==OTHER).forEach(r=>{ if(!seen[r[1]]){ seen[r[1]]=1; names[tDept(r[2])].push(r[1]); } });
+  const opt=(v,l)=>'<option value="'+tEsc(v)+'"'+(T.sel===v?' selected':'')+'>'+tEsc(l)+'</option>';
+  sel.innerHTML=opt('__all','Whole company')+opt('__HVAC','HVAC team')+opt('__Plumbing','Plumbing team')
+    +'<optgroup label="HVAC">'+names.HVAC.sort().map(n=>opt(n,n)).join('')+'</optgroup><optgroup label="Plumbing">'+names.Plumbing.sort().map(n=>opt(n,n)).join('')+'</optgroup>';
   tRenderHist();
 }
-function tSort(k){ if(T.sort===k) T.dir*=-1; else { T.sort=k; T.dir=k==='name'?-1:-1; } tRender(); }
-function tBucket(d){ if(T.mode==='day') return d; if(T.mode==='week') return tWeekStart(d); return d.slice(0,7); }
+function tSort(k){ if(T.sort===k) T.dir*=-1; else { T.sort=k; T.dir=-1; } tRender(); }
+function tBucket(d){ if(T.mode==='day') return d; if(T.mode==='month') return d.slice(0,7); return tWeekStart(d); }
 function tRenderHist(){
-  const all=(T.rows||[]).filter(r=> T.sel==='__team' ? r[1]!==OTHER : r[1]===T.sel);
-  const g={}; all.forEach(r=>{ (g[tBucket(r[0])]=g[tBucket(r[0])]||[]).push(r); });
-  const keys=Object.keys(g).sort().reverse().slice(0, T.mode==='day'?14:T.mode==='week'?12:12);
-  // combo incl. other sellers for the team view
-  const othBy={}; if(T.sel==='__team') (T.rows||[]).filter(r=>r[1]===OTHER).forEach(r=>{ const b=tBucket(r[0]); othBy[b]=(othBy[b]||0)+(+r[13]||0); });
-  const data=keys.map(k=>{ const a=tAgg(g[k]); a.combo+=othBy[k]||0; a.key=k; return a; });
+  const all=T.rows||[];
+  const pick=r=>{
+    if(T.sel==='__all') return true;
+    if(T.sel==='__HVAC') return r[1]!==OTHER && tDept(r[2])==='HVAC';
+    if(T.sel==='__Plumbing') return r[1]!==OTHER && tDept(r[2])==='Plumbing';
+    return r[1]===T.sel;
+  };
+  const g={}; all.filter(pick).forEach(r=>{ const k=tBucket(r[0]); (g[k]=g[k]||[]).push(r); });
+  const keys=Object.keys(g).sort().reverse().slice(0, T.mode==='day'?14:T.mode==='month'?12:13);
+  const data=keys.map(k=>{ const a=tAgg(g[k]); a.key=k; return a; });
   const max=Math.max(1,...data.map(a=>a.combo));
-  const lab=k=> T.mode==='month' ? MON[+k.slice(5,7)-1]+' '+k.slice(0,4) : T.mode==='week' ? 'Wk of '+tPretty(k) : tPretty(k);
-  let h='<tr><th>'+(T.mode==='day'?'Day':T.mode==='week'?'Week':'Month')+'</th><th>Close %</th><th>Jobs Ran</th><th>Maint %</th><th>Repair %</th><th>Est %</th><th>Completed $</th><th>Combo $</th></tr>';
-  if(!data.length) h+='<tr><td colspan="8" class="t-empty">History builds up one day at a time, starting with the first morning sync.</td></tr>';
+  const lab=k=> T.mode==='month' ? MON[+k.slice(5,7)-1]+' '+k.slice(0,4) : T.mode==='day' ? tPretty(k) : 'Wk of '+tPretty(k);
+  let h='<tr><th>'+(T.mode==='day'?'Day':T.mode==='month'?'Month':'Week')+'</th><th>Close %</th><th>Jobs</th><th>Maint %</th><th>Repair %</th><th>Est %</th><th>Completed $</th><th>Combo $</th></tr>';
+  if(!data.length) h+='<tr><td colspan="8" class="t-empty">No history yet.</td></tr>';
   data.forEach(a=>{ h+='<tr><td>'+lab(a.key)+'</td><td><b>'+tPct(a.won,a.ran)+'</b></td><td>'+a.ran+'</td><td>'+tPct(a.msold,a.mran)+'</td><td>'+tPct(a.rsold,a.rran)+'</td><td>'+tPct(a.esold,a.eran)+'</td><td>'+tMoney(a.comp)+'</td><td>'+tMoney(a.combo)+'<span class="hbar" style="width:'+Math.round(a.combo/max*90)+'px"></span></td></tr>'; });
   document.getElementById('t-hist').innerHTML=h;
 }
