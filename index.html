@@ -1135,10 +1135,20 @@ const TGT={HVAC:{m:0.35,r:0.65,e:0.35,calls:60,em:275,er:500},Plumbing:{m:0.35,r
 const GREEN_AT=1.0, RED_BELOW=0.9, STATUS_MIN=10;
 const HIDE=['Alex Gonzalez','Eric Martinez'];
 const noStandard=(name,team)=>/warrant/i.test(team||'');
+const INSTALL_CREDIT=0.25;
+// Sold $ is every dollar the tech sold (service + install, all call types). Install-type sales are estimated as Sold $ minus the
+// maintenance/repair sales already valued at the target ticket, and count at INSTALL_CREDIT (0.25) toward the score.
 function tScore(a,dept){
-  const t=TGT[dept]; if(a.mran+a.rran<STATUS_MIN) return null;
+  const t=TGT[dept];
+  if(a.mran+a.rran<STATUS_MIN){
+    // Estimate-focused tech: judged on closing estimates at the minimum rate; the dollars follow.
+    if(a.eran>=STATUS_MIN){ a.estOnly=true; return (a.esold/a.eran)/t.e; }
+    return null;
+  }
   const exp=a.mran*t.em+a.rran*t.er; if(!(exp>0)) return null;
-  return (a.msold*t.em/t.m + a.rsold*t.er/t.r)/exp;
+  const svc=a.msold*t.em/t.m + a.rsold*t.er/t.r;
+  a.svcScore=svc/exp; a.credit=INSTALL_CREDIT*Math.max(0,a.sold-svc);
+  return (svc+a.credit)/exp;
 }
 const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 function tpd(s){ const a=s.split('-').map(Number); return new Date(a[0],a[1]-1,a[2],12); }
@@ -1223,13 +1233,14 @@ function tGroup(rows){
 }
 function tgLine(dept){
   const t=TGT[dept];
-  return '<div class="t-targets">2027 targets: Maintenance <b>'+Math.round(t.m*100)+'%</b> · Repair <b>'+Math.round(t.r*100)+'%</b> · Estimates at least <b>'+Math.round(t.e*100)+'%</b>'+(t.calls?' · about <b>'+t.calls+'</b> calls a month':'')+' &nbsp;(<span class="tg-ok">green</span> = at target, <span class="tg-lo">red</span> = below; needs '+MIN_JOBS+'+ calls)<br><b>Target score</b> = maintenance + repair sales valued at the target ticket, divided by what those calls were expected to produce at 100%. <span class="tg-ok">Green</span> '+Math.round(GREEN_AT*100)+'%+, amber '+Math.round(RED_BELOW*100)+'–'+(Math.round(GREEN_AT*100)-1)+'%, <span class="tg-lo">red</span> under '+Math.round(RED_BELOW*100)+'%. Warranty techs have no standard.</div>';
+  return '<div class="t-targets">2027 targets: Maintenance <b>'+Math.round(t.m*100)+'%</b> · Repair <b>'+Math.round(t.r*100)+'%</b> · Estimates at least <b>'+Math.round(t.e*100)+'%</b>'+(t.calls?' · about <b>'+t.calls+'</b> calls a month':'')+' &nbsp;(<span class="tg-ok">green</span> = at target, <span class="tg-lo">red</span> = below; needs '+MIN_JOBS+'+ calls)<br><b>Target score</b> = (maintenance + repair sales at the target ticket + 25% of all other dollars the tech sold, such as installs) divided by what the tech\'s maintenance and repair calls were expected to produce. Estimate-focused techs (under '+STATUS_MIN+' maintenance/repair calls) are scored on closing estimates at the minimum rate. <span class="tg-ok">Green</span> '+Math.round(GREEN_AT*100)+'%+, amber '+Math.round(RED_BELOW*100)+'–'+(Math.round(GREEN_AT*100)-1)+'%, <span class="tg-lo">red</span> under '+Math.round(RED_BELOW*100)+'%. Warranty techs have no standard.</div>';
 }
 function scoreCell(x){
   if(x.nostd) return '<span class="pill gray">no standard</span><small>warranty</small>';
-  if(x.score===null) return '<span class="pill na">—</span><small>needs '+STATUS_MIN+'+ calls</small>';
+  if(x.score===null) return '<span class="pill na">—</span><small>needs '+STATUS_MIN+'+ maintenance/repair or estimate calls</small>';
   const c=x.score>=GREEN_AT?'hi':x.score<RED_BELOW?'lo':'amb';
-  return '<span class="pill '+c+'">'+Math.round(x.score*100)+'%</span><small>'+(c==='hi'?'on target':c==='lo'?'below':'close')+'</small>';
+  if(x.estOnly) return '<span class="pill '+c+'">'+Math.round(x.score*100)+'%</span><small>estimates '+Math.round(x.esold/x.eran*100)+'% vs '+Math.round(TGT[x.dept].e*100)+'%</small>';
+  return '<span class="pill '+c+'">'+Math.round(x.score*100)+'%</span><small>calls '+Math.round(x.svcScore*100)+'% + sales '+Math.round((x.score-x.svcScore)*100)+'%</small>';
 }
 function tPanel(dept,list,prevBy,avg,tot){
   const TG=TGT[dept];
