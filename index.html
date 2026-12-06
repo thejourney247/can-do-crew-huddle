@@ -276,6 +276,8 @@
   table.tt td.nm small { font-family:'DM Sans',sans-serif; }
   table.tt td.nm .tiers { font-family:'DM Mono',monospace; font-size:0.74rem; color:var(--muted); font-weight:400; }
   table.tt td.cb { min-width:9rem; }
+  table.rub th { cursor:default; }
+  table.rub th:first-child, table.rub td:first-child { text-align:left; }
   table.tt td b.tg-ok { color:var(--green); }
   table.tt td b.tg-lo { color:var(--red); }
   table.tt td small.tg { color:var(--muted); font-size:0.7rem; }
@@ -690,6 +692,7 @@
   <div class="t-legend">Close rate = jobs with a sale ÷ jobs run (maintenance, repair and estimates). Combo $ = completed $ on their jobs + sales credited to them as seller. Shading compares each tech to their own department's average:
     <span class="pill hi">above</span> <span class="pill mid">near</span> <span class="pill lo">below</span> <span class="pill na">under 5 jobs</span></div>
   <div id="t-panels"></div>
+  <div id="t-rubric"></div>
   <div class="t-card">
     <h3>History <select id="t-sel" onchange="T.sel=this.value;tRenderHist()"></select></h3>
     <div class="t-wrap"><table class="tt" id="t-hist"></table></div>
@@ -1136,6 +1139,20 @@ const GREEN_AT=1.0, RED_BELOW=0.9, STATUS_MIN=10;
 const HIDE=['Alex Gonzalez','Eric Martinez'];
 const noStandard=(name,team)=>/warrant/i.test(team||'');
 const INSTALL_CREDIT=0.25;
+// 2026 actuals (Jan 1 - Oct 31, handoff calls removed) for the rubric comparison: [conversion, avg ticket]
+const BASE26={HVAC:{m:[0.334,639],r:[0.546,710],e:[0.301,null]},Plumbing:{m:[0.286,405],r:[0.685,597],e:[0.453,null]}};
+function tRubric(){
+  const pc=x=>Math.round(x*100)+'%', usd=n=>'$'+Math.round(n).toLocaleString();
+  const row=(d,label,k)=>{
+    const t=TGT[d], b=BASE26[d][k], conv=t[k], per=k==='m'?t.em:k==='r'?t.er:null;
+    if(per===null) return '<tr><td class="nm">'+d+' '+label+'</td><td>at least <b>'+pc(conv)+'</b></td><td>—</td><td>—</td><td>'+pc(b[0])+'</td><td>—</td></tr>';
+    return '<tr><td class="nm">'+d+' '+label+'</td><td><b>'+pc(conv)+'</b></td><td>'+usd(per)+'</td><td class="big">'+usd(per/conv)+'</td><td>'+pc(b[0])+'</td><td>'+usd(b[1])+'</td></tr>';
+  };
+  return '<div class="t-card"><h3>2027 Targets Rubric <span class="dept-kpis">avg ticket needed = target sold per call ÷ target close rate</span></h3><div class="t-wrap"><table class="tt rub"><tr><th>Call type</th><th>Close rate target</th><th>Sold per call</th><th>Avg ticket needed</th><th>2026 close rate</th><th>2026 avg ticket</th></tr>'
+   +row('HVAC','Maintenance','m')+row('HVAC','Repair','r')+row('HVAC','Estimates','e')
+   +row('Plumbing','Maintenance','m')+row('Plumbing','Repair','r')+row('Plumbing','Estimates','e')
+   +'</table></div><div class="t-targets" style="padding-bottom:0.8rem">Install and other sales count at <b>'+Math.round(INSTALL_CREDIT*100)+'%</b> toward the Target score. Estimate-focused techs are scored on estimate close rate only. Warranty techs have no standard. 2026 figures are Jan 1 – Oct 31, member and non-member combined, with install handoff calls removed.</div></div>';
+}
 // Sold $ is every dollar the tech sold (service + install, all call types). Install-type sales are estimated as Sold $ minus the
 // maintenance/repair sales already valued at the target ticket, and count at INSTALL_CREDIT (0.25) toward the score.
 function tScore(a,dept){
@@ -1296,6 +1313,7 @@ function tRender(){
   if(oth.sold>0) html+='<div class="t-legend">Also sold <b>'+tMoney(oth.sold)+'</b> by install crews and other staff not on the roster (credited to the seller, included in company Sold $ and Combo $ above).</div>';
   if(!rows.length) html='<div class="t-card"><div class="t-empty">'+(T.err?'<b style="color:var(--red)">'+tEsc(T.err)+'</b>':'No technician data for this period.')+'</div></div>';
   document.getElementById('t-panels').innerHTML=html;
+  document.getElementById('t-rubric').innerHTML=tRubric();
   document.getElementById('tk-close').textContent=tPct(g.won,g.ran);
   document.getElementById('tk-jobs').textContent=g.ran;
   document.getElementById('tk-sold').textContent=tMoney(g.sold);
