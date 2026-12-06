@@ -276,6 +276,14 @@
   table.tt td.nm small { font-family:'DM Sans',sans-serif; }
   table.tt td.nm .tiers { font-family:'DM Mono',monospace; font-size:0.74rem; color:var(--muted); font-weight:400; }
   table.tt td.cb { min-width:9rem; }
+  table.tt td b.tg-ok { color:var(--green); }
+  table.tt td b.tg-lo { color:var(--red); }
+  table.tt td small.tg { color:var(--muted); font-size:0.7rem; }
+  .pill.amb { background:#FFF4DB; color:#8A5A00; }
+  .pill.gray { background:transparent; color:var(--muted); font-weight:500; border:1px dashed var(--border-strong); font-size:0.78rem; }
+  .t-targets { font-size:0.85rem; color:var(--muted); padding:0.6rem 1.1rem 0.2rem; }
+  .t-targets b { color:var(--text); }
+  .t-targets .tg-ok { color:var(--green); font-weight:700; } .t-targets .tg-lo { color:var(--red); font-weight:700; }
   .cbar { height:6px; background:var(--orange); border-radius:3px; margin-top:4px; margin-left:auto; }
   .up { color:var(--green); font-weight:700; } .dn { color:var(--red); font-weight:700; }
   table.tt tr.lowrow td { background:#FFFBFA; }
@@ -1120,6 +1128,18 @@ window.addEventListener('DOMContentLoaded', () => {
 // ═══════════════ TECHNICIANS TAB ═══════════════
 const T = { mode:'week', anchor:null, rows:null, sel:'__all', sort:'combo', dir:-1, loading:false, err:'' };
 const OTHER='(Other sellers)', MIN_JOBS=5, BAND=0.05;
+// 2027 close-rate targets (from the 2027 Sold Dollars Per Call Targets sheet). Maintenance 35%, Repair 65%; Estimate = minimum.
+const TGT={HVAC:{m:0.35,r:0.65,e:0.35,calls:60,em:275,er:500},Plumbing:{m:0.35,r:0.65,e:0.40,calls:null,em:191,er:500}};
+// Target score = sold jobs valued at the target ticket (sold per call / conversion) divided by what the same calls were expected to produce.
+// Green at GREEN_AT or better, red below RED_BELOW, amber in between. Needs STATUS_MIN maintenance+repair calls.
+const GREEN_AT=1.0, RED_BELOW=0.9, STATUS_MIN=10;
+const HIDE=['Alex Gonzalez','Eric Martinez'];
+const noStandard=(name,team)=>/warrant/i.test(team||'');
+function tScore(a,dept){
+  const t=TGT[dept]; if(a.mran+a.rran<STATUS_MIN) return null;
+  const exp=a.mran*t.em+a.rran*t.er; if(!(exp>0)) return null;
+  return (a.msold*t.em/t.m + a.rsold*t.er/t.r)/exp;
+}
 const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 function tpd(s){ const a=s.split('-').map(Number); return new Date(a[0],a[1]-1,a[2],12); }
 function tfd(d){ return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
@@ -1171,7 +1191,7 @@ async function tLoad(force){
     const j=await r.json();
     if(j.status==='error') throw new Error(j.message||'error');
     if(!Array.isArray(j.rows)) throw new Error('OLD_SCRIPT');
-    T.rows=j.rows; st.textContent=''; T.err='';
+    T.rows=j.rows.filter(r=>HIDE.indexOf(r[1])<0); st.textContent=''; T.err='';
     if(!T.userNav && T.rows.length){ T.anchor=T.rows.reduce((m,x)=>x[0]>m?x[0]:m,''); }
   }catch(e){
     T.err = e.message==='OLD_SCRIPT'
@@ -1192,18 +1212,33 @@ const tPct=(s,r)=> r>0 ? Math.round(s/r*100)+'%' : '—';
 const tMoney=n=>'$'+Math.round(n).toLocaleString();
 const tEsc=x=>String(x).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const tDept=team=> /plumb/i.test(team||'') ? 'Plumbing' : 'HVAC';
-function tTypeCell(s,r){ return r>0 ? '<b>'+tPct(s,r)+'</b><small>'+s+' of '+r+'</small>' : '<span style="color:var(--muted)">—</span>'; }
+function tTypeCell(s,r,t){
+  if(!(r>0)) return '<span style="color:var(--muted)">—</span>';
+  let c=''; if(t!=null && r>=MIN_JOBS) c=(s/r>=t)?' class="tg-ok"':' class="tg-lo"';
+  return '<b'+c+'>'+tPct(s,r)+'</b><small>'+s+' of '+r+'</small>';
+}
 function tGroup(rows){
   const by={}; rows.filter(r=>r[1]!==OTHER).forEach(r=>{ const k=r[1]; (by[k]=by[k]||{name:k,team:r[2],rows:[]}).rows.push(r); });
   return by;
 }
+function tgLine(dept){
+  const t=TGT[dept];
+  return '<div class="t-targets">2027 targets: Maintenance <b>'+Math.round(t.m*100)+'%</b> · Repair <b>'+Math.round(t.r*100)+'%</b> · Estimates at least <b>'+Math.round(t.e*100)+'%</b>'+(t.calls?' · about <b>'+t.calls+'</b> calls a month':'')+' &nbsp;(<span class="tg-ok">green</span> = at target, <span class="tg-lo">red</span> = below; needs '+MIN_JOBS+'+ calls)<br><b>Target score</b> = maintenance + repair sales valued at the target ticket, divided by what those calls were expected to produce at 100%. <span class="tg-ok">Green</span> '+Math.round(GREEN_AT*100)+'%+, amber '+Math.round(RED_BELOW*100)+'–'+(Math.round(GREEN_AT*100)-1)+'%, <span class="tg-lo">red</span> under '+Math.round(RED_BELOW*100)+'%. Warranty techs have no standard.</div>';
+}
+function scoreCell(x){
+  if(x.nostd) return '<span class="pill gray">no standard</span><small>warranty</small>';
+  if(x.score===null) return '<span class="pill na">—</span><small>needs '+STATUS_MIN+'+ calls</small>';
+  const c=x.score>=GREEN_AT?'hi':x.score<RED_BELOW?'lo':'amb';
+  return '<span class="pill '+c+'">'+Math.round(x.score*100)+'%</span><small>'+(c==='hi'?'on target':c==='lo'?'below':'close')+'</small>';
+}
 function tPanel(dept,list,prevBy,avg,tot){
+  const TG=TGT[dept];
   const maxCombo=Math.max(1,...list.map(x=>x.combo));
   const th=(key,label)=>'<th class="'+(T.sort===key?'on':'')+'" onclick="tSort(\''+key+'\')">'+label+(T.sort===key?(T.dir<0?' ▼':' ▲'):'')+'</th>';
-  let h='<div class="t-card"><h3>'+dept+' <span class="dept-kpis">'+list.length+' techs · close rate <b>'+tPct(tot.won,tot.ran)+'</b> · jobs <b>'+tot.ran+'</b> · sold <b>'+tMoney(tot.sold)+'</b> · combo <b>'+tMoney(tot.combo)+'</b></span></h3><div class="t-wrap"><table class="tt"><tr><th class="rk">#</th>'+th('name','Technician')+th('close','Close %')+th('ran','Jobs')+th('mclose','Maintenance')+th('rclose','Repair')+th('eclose','Estimates')+th('trend','vs last')+th('comp','Completed $')+th('sold','Sold $')+th('combo','Combo $')+'</tr>';
-  if(!list.length) h+='<tr><td colspan="11" class="t-empty">No '+dept+' activity in this period.</td></tr>';
+  let h='<div class="t-card"><h3>'+dept+' <span class="dept-kpis">'+list.length+' techs · close rate <b>'+tPct(tot.won,tot.ran)+'</b> · jobs <b>'+tot.ran+'</b> · sold <b>'+tMoney(tot.sold)+'</b> · combo <b>'+tMoney(tot.combo)+'</b></span></h3>'+tgLine(dept)+'<div class="t-wrap"><table class="tt"><tr><th class="rk">#</th>'+th('name','Technician')+th('close','Close %')+th('score','Target score')+th('ran','Jobs')+th('mclose','Maintenance')+th('rclose','Repair')+th('eclose','Estimates')+th('trend','vs last')+th('comp','Completed $')+th('sold','Sold $')+th('combo','Combo $')+'</tr>';
+  if(!list.length) h+='<tr><td colspan="12" class="t-empty">No '+dept+' activity in this period.</td></tr>';
   list.forEach((x,i)=>{
-    let cls='na'; if(x.ran>=MIN_JOBS && avg!==null){ cls = x.close>=avg+BAND?'hi' : x.close<=avg-BAND?'lo' : 'mid'; }
+    let cls='na'; if(!x.nostd && x.ran>=MIN_JOBS && avg!==null){ cls = x.close>=avg+BAND?'hi' : x.close<=avg-BAND?'lo' : 'mid'; }
     let tiers='';
     if(dept==='HVAC' && (x.t10r+x.t59r+x.t14r+x.ptr)>0){
       tiers='<div class="tiers">10+ '+tPct(x.t10s,x.t10r)+' · 5-9 '+tPct(x.t59s,x.t59r)+' · 1-4 '+tPct(x.t14s,x.t14r)+' · Parts '+tPct(x.pts,x.ptr)+'</div>';
@@ -1211,11 +1246,11 @@ function tPanel(dept,list,prevBy,avg,tot){
     let trend='<span style="color:var(--muted)">—</span>';
     if(x.trend!==null) trend = x.trend>=0.005 ? '<span class="up">▲ '+Math.round(x.trend*100)+' pts</span>' : x.trend<=-0.005 ? '<span class="dn">▼ '+Math.abs(Math.round(x.trend*100))+' pts</span>' : '<span style="color:var(--muted)">±0</span>';
     h+='<tr'+(cls==='lo'?' class="lowrow"':'')+'><td class="rk">'+(i+1)+'</td><td class="nm">'+tEsc(x.name)+'<small>'+tEsc(x.team)+'</small>'+tiers+'</td>'
-      +'<td><span class="pill '+cls+'">'+(x.close===null?'—':Math.round(x.close*100)+'%')+'</span><small>'+x.won+' of '+x.ran+'</small></td><td>'+x.ran+'</td>'
-      +'<td>'+tTypeCell(x.msold,x.mran)+'</td><td>'+tTypeCell(x.rsold,x.rran)+'</td><td>'+tTypeCell(x.esold,x.eran)+'</td><td>'+trend+'</td>'
+      +'<td><span class="pill '+cls+'">'+(x.close===null?'—':Math.round(x.close*100)+'%')+'</span><small>'+x.won+' of '+x.ran+'</small></td><td>'+scoreCell(x)+'</td><td>'+x.ran+'</td>'
+      +'<td>'+tTypeCell(x.msold,x.mran,x.nostd?null:TG.m)+'</td><td>'+tTypeCell(x.rsold,x.rran,x.nostd?null:TG.r)+'</td><td>'+tTypeCell(x.esold,x.eran,x.nostd?null:TG.e)+'</td><td>'+trend+'</td>'
       +'<td>'+tMoney(x.comp)+'</td><td>'+tMoney(x.sold)+'</td><td class="cb big">'+tMoney(x.combo)+'<div class="cbar" style="width:'+Math.max(2,Math.round(x.combo/maxCombo*100))+'%"></div></td></tr>';
   });
-  h+='<tr class="tot"><td></td><td class="nm">'+dept+' total</td><td><b>'+tPct(tot.won,tot.ran)+'</b><small>'+tot.won+' of '+tot.ran+'</small></td><td>'+tot.ran+'</td><td>'+tTypeCell(tot.msold,tot.mran)+'</td><td>'+tTypeCell(tot.rsold,tot.rran)+'</td><td>'+tTypeCell(tot.esold,tot.eran)+'</td><td></td><td>'+tMoney(tot.comp)+'</td><td>'+tMoney(tot.sold)+'</td><td>'+tMoney(tot.combo)+'</td></tr></table></div></div>';
+  h+='<tr class="tot"><td></td><td class="nm">'+dept+' total</td><td><b>'+tPct(tot.won,tot.ran)+'</b><small>'+tot.won+' of '+tot.ran+'</small></td><td></td><td>'+tot.ran+'</td><td>'+tTypeCell(tot.msold,tot.mran,TG.m)+'</td><td>'+tTypeCell(tot.rsold,tot.rran,TG.r)+'</td><td>'+tTypeCell(tot.esold,tot.eran,TG.e)+'</td><td></td><td>'+tMoney(tot.comp)+'</td><td>'+tMoney(tot.sold)+'</td><td>'+tMoney(tot.combo)+'</td></tr></table></div></div>';
   return h;
 }
 function tRender(){
@@ -1229,14 +1264,14 @@ function tRender(){
   const depts={HVAC:[],Plumbing:[]};
   Object.keys(by).forEach(n=>{
     const g=by[n], a=tAgg(g.rows), pa=pby[n]?tAgg(pby[n].rows):null;
-    a.name=n; a.team=g.team; a.dept=tDept(g.team);
+    a.name=n; a.team=g.team; a.dept=tDept(g.team); a.nostd=noStandard(n,g.team); a.score=a.nostd?null:tScore(a,a.dept);
     a.trend=(pa && pa.ran>=MIN_JOBS && a.ran>=MIN_JOBS) ? a.close-pa.close : null;
     a.mclose=a.mran?a.msold/a.mran:-1; a.rclose=a.rran?a.rsold/a.rran:-1; a.eclose=a.eran?a.esold/a.eran:-1;
     if(a.close===null) a.close=null;
     depts[a.dept].push(a);
   });
   const sortKey=T.sort;
-  const val=(x)=> sortKey==='close' ? (x.close===null?-1:x.close) : sortKey==='trend' ? (x.trend===null?-9:x.trend) : (x[sortKey]||0);
+  const val=(x)=> sortKey==='score' ? (x.score===null?-1:x.score) : sortKey==='close' ? (x.close===null?-1:x.close) : sortKey==='trend' ? (x.trend===null?-9:x.trend) : (x[sortKey]||0);
   let html='', allTot=tAgg([]);
   const totals={};
   ['HVAC','Plumbing'].forEach(d=>{
