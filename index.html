@@ -1355,7 +1355,12 @@ function tRender(){
 const EST_INSTALL_TICKET=21900;   // 2026 average HVAC install sold off an estimate call; estimate sales potential = estimates x 35% x this
 const H={date:null,today:null,board:null,boardErr:'',loading:false};
 function hDates(){ const s={}; (T.rows||[]).forEach(r=>{ if(r[1]!==OTHER && !isHidden(r[1]) && tDept(r[2])==='HVAC') s[r[0]]=1; }); return Object.keys(s).sort(); }
-function hNav(dir){ const ds=hDates(); let i=ds.indexOf(H.date); if(i<0) i=ds.length-1; i=Math.max(0,Math.min(ds.length-1,i+dir)); H.date=ds[i]; hRender(); }
+// A report "day" is one date, except Saturday is reported together with the Friday before it (the Monday huddle convention).
+function hGroupOf(dd){ if(!dd) return []; const d=tpd(dd); if(d.getDay()===6){ const fri=tAdd(dd,-1); if(hDates().indexOf(fri)>=0) return [fri,dd]; } return [dd]; }
+function hNav(dir){
+  const ds=hDates().filter(d=>hGroupOf(d)[hGroupOf(d).length-1]===d);   // one entry per report day (Fri+Sat counts once, keyed by Saturday)
+  let i=ds.indexOf(H.date); if(i<0) i=ds.length-1; i=Math.max(0,Math.min(ds.length-1,i+dir)); H.date=ds[i]; hRender();
+}
 async function hLoad(force){
   if(H.loading) return; H.loading=true;
   const st=document.getElementById('h-status'); st.textContent='Loading…';
@@ -1385,8 +1390,10 @@ function hRender(){
   const t=TGT.HVAC, pc=x=>Math.round(x*100)+'%';
   const lab=document.getElementById('h-label');
   const dd=H.date;
-  lab.textContent = dd ? ('Yesterday\u2019s results: '+['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][tpd(dd).getDay()]+' '+tPretty(dd)+', '+tpd(dd).getFullYear()) : 'No results yet';
-  const rows=(T.rows||[]).filter(r=>r[0]===dd && r[1]!==OTHER && !isHidden(r[1]) && tDept(r[2])==='HVAC');
+  const grp=hGroupOf(dd), DN=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+  const dlab = grp.length>1 ? (DN[tpd(grp[0]).getDay()]+' '+tPretty(grp[0])+' + '+DN[tpd(grp[1]).getDay()]+' '+tPretty(grp[1])) : (dd?DN[tpd(dd).getDay()]+' '+tPretty(dd):'');
+  lab.textContent = dd ? ('Yesterday\u2019s results: '+dlab+', '+tpd(dd).getFullYear()) : 'No results yet';
+  const rows=(T.rows||[]).filter(r=>grp.indexOf(r[0])>=0 && r[1]!==OTHER && !isHidden(r[1]) && tDept(r[2])==='HVAC');
   const by=tGroup(rows); const list=[];
   Object.keys(by).forEach(n=>{ const a=tAgg(by[n].rows); a.name=n; a.team=by[n].team; a.nostd=noStandard(n,by[n].team); a.day=a.nostd?null:hScoreDay(a); list.push(a); });
   list.sort((a,b)=> (b.day?b.day.score:-1)-(a.day?a.day.score:-1));
@@ -1417,7 +1424,7 @@ function hRender(){
   });
   if(bl.length){ const sm=k=>bl.reduce((a,x)=>a+x[k],0); b+='<tr class="tot"><td></td><td class="nm">HVAC total</td><td>'+sm('m')+'</td><td>'+sm('r')+'</td><td>'+sm('e')+'</td><td>'+jobs+'</td><td>'+tMoney(pred)+'</td><td>'+tMoney(estPot)+'</td></tr>'; }
   b+='</table></div></div>';
-  H.x={dd:dd,list:list,goal:goal,sold:sold,bl:bl,pred:pred,estPot:estPot,jobs:jobs,by:by};
+  H.x={dd:dd,dlab:dlab,list:list,goal:goal,sold:sold,bl:bl,pred:pred,estPot:estPot,jobs:jobs,by:by};
   document.getElementById('h-panels').innerHTML=h+b+'<div class="t-card"><h3>Teams post preview <span class="dept-kpis">press \u201cCopy for Teams\u201d, then paste into the channel</span></h3><div id="h-teams" style="padding:1rem 1.1rem;font-size:0.95rem;line-height:1.5">'+hTeamsHtml()+'</div></div>';
   document.getElementById('hk-goal').textContent=tMoney(goal);
   document.getElementById('hk-sold').textContent=tMoney(sold);
@@ -1428,7 +1435,7 @@ function hRender(){
 function hTeamsHtml(){
   const X=H.x; if(!X||!X.dd) return '<i>No results to export yet.</i>';
   const t=TGT.HVAC, pc=x=>Math.round(x*100)+'%';
-  const dn=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][tpd(X.dd).getDay()]+' '+tPretty(X.dd);
+  const dn=X.dlab;
   const em=(s,r,tg)=> r>0 ? (s/r>=tg?'\ud83d\udfe2':'\ud83d\udd34')+' '+s+'/'+r+' ('+pc(s/r)+')' : '\u2014';
   const cs='border:1px solid #c8c8c8;padding:4px 8px;';
   const th=l=>'<th style="'+cs+'background:#f0f0f0;text-align:left">'+l+'</th>';
