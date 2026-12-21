@@ -257,6 +257,7 @@
   table.tt tr.tot td { background:var(--surface2); font-weight:700; border-top:2px solid var(--border-strong); }
   table.tt tr.oth td { color:var(--muted); font-style:italic; }
   table.tt td.big { font-weight:700; color:var(--orange); }
+  table.tt td.sg { font-weight:700; color:var(--green); }
   .t-empty { padding:2rem 1rem; text-align:center; color:var(--muted); }
   .hbar { display:inline-block; height:10px; background:var(--orange); border-radius:3px; vertical-align:middle; margin-left:0.5rem; }
   @media (max-width: 700px) { .t-kpis { grid-template-columns:1fr 1fr; } .t-label { min-width:9rem; } .tabs { width:100%; } }
@@ -300,6 +301,7 @@
     <button class="tab-btn on" id="tab-huddle" onclick="showView('huddle')">Huddle</button>
     <button class="tab-btn" id="tab-tech" onclick="showView('tech')">Technicians</button>
     <button class="tab-btn" id="tab-hvac" onclick="showView('hvac')">HVAC</button>
+    <button class="tab-btn" id="tab-plumb" onclick="showView('plumb')">Plumbing</button>
   </div>
   <div class="header-right" id="hdr-huddle">
     <input type="date" id="huddle-date">
@@ -681,11 +683,28 @@
   </div>
   <div class="t-kpis">
     <div class="t-kpi"><div class="l">Goal $ (that day)</div><div class="v" id="hk-goal">$0</div></div>
-    <div class="t-kpi"><div class="l">Sold $ (that day)</div><div class="v o" id="hk-sold">$0</div></div>
+    <div class="t-kpi"><div class="l">Service Sold $ (that day)</div><div class="v g" id="hk-sold">$0</div></div>
     <div class="t-kpi"><div class="l">Today: Jobs on Board</div><div class="v" id="hk-jobs">0</div></div>
     <div class="t-kpi"><div class="l">Today: Predicted $</div><div class="v g" id="hk-pred">$0</div></div>
   </div>
   <div id="h-panels"></div>
+</main>
+<main id="view-plumb" style="display:none">
+  <div class="t-bar">
+    <button class="nav-btn" onclick="pNav(-1)">◀</button>
+    <div class="t-label" id="p-label">—</div>
+    <button class="nav-btn" onclick="pNav(1)">▶</button>
+    <button class="nav-btn" onclick="pLoad(true)" title="Reload from Google Sheet">↻ Refresh</button>
+    <button class="nav-btn" style="background:var(--orange);color:#fff;border-color:var(--orange)" onclick="pCopy()" title="Copy a ready-to-paste summary for Microsoft Teams">📋 Copy for Teams</button>
+    <span id="p-status" style="color:var(--muted);font-size:0.9rem;"></span>
+  </div>
+  <div class="t-kpis">
+    <div class="t-kpi"><div class="l">Goal $ (that day)</div><div class="v" id="pk-goal">$0</div></div>
+    <div class="t-kpi"><div class="l">Service Sold $ (that day)</div><div class="v g" id="pk-sold">$0</div></div>
+    <div class="t-kpi"><div class="l">Today: Jobs on Board</div><div class="v" id="pk-jobs">0</div></div>
+    <div class="t-kpi"><div class="l">Today: Predicted $</div><div class="v g" id="pk-pred">$0</div></div>
+  </div>
+  <div id="p-panels"></div>
 </main>
 <main id="view-tech" style="display:none">
   <div class="t-bar">
@@ -1157,7 +1176,7 @@ const GREEN_AT=1.0, RED_BELOW=0.9, STATUS_MIN=10;
 const HIDE_RE=/^\s*(Alex Gonzalez|Eric Martinez|Abraham\b)/i;   // never shown anywhere
 const isHidden=n=>HIDE_RE.test(n||'');
 const noStandard=(name,team)=>/warrant/i.test(team||'');
-const INSTALL_CREDIT=0.25;
+const INSTALL_CREDIT=0;   // retired: estimates and installs no longer feed the score
 // 2026 actuals (Jan 1 - Oct 31, handoff calls removed) for the rubric comparison: [conversion, avg ticket]
 const BASE26={HVAC:{m:[0.334,639],r:[0.546,710],e:[0.301,null]},Plumbing:{m:[0.286,405],r:[0.685,597],e:[0.453,null]}};
 function tRubric(){
@@ -1170,10 +1189,9 @@ function tRubric(){
   return '<div class="t-card"><h3>2027 Targets Rubric <span class="dept-kpis">avg ticket needed = target sold per call ÷ target close rate</span></h3><div class="t-wrap"><table class="tt rub"><tr><th>Call type</th><th>Close rate target</th><th>Sold per call</th><th>Avg ticket needed</th><th>2026 close rate</th><th>2026 avg ticket</th></tr>'
    +row('HVAC','Maintenance','m')+row('HVAC','Repair','r')+row('HVAC','Estimates','e')
    +row('Plumbing','Maintenance','m')+row('Plumbing','Repair','r')+row('Plumbing','Estimates','e')
-   +'</table></div><div class="t-targets" style="padding-bottom:0.8rem">Install and other sales count at <b>'+Math.round(INSTALL_CREDIT*100)+'%</b> toward the Target score. Estimate-focused techs are scored on estimate close rate only. Warranty techs have no standard. 2026 figures are Jan 1 – Oct 31, member and non-member combined, with install handoff calls removed.</div></div>';
+   +'</table></div><div class="t-targets" style="padding-bottom:0.8rem">Estimates and install sales are measured separately and do not count toward the Target score. Estimate-focused techs are scored on estimate close rate only. Warranty techs have no standard. 2026 figures are Jan 1 – Oct 31, member and non-member combined, with install handoff calls removed.</div></div>';
 }
-// Sold $ is every dollar the tech sold (service + install, all call types). Install-type sales are estimated as Sold $ minus the
-// maintenance/repair sales already valued at the target ticket, and count at INSTALL_CREDIT (0.25) toward the score.
+// Score = maintenance + repair sales valued at the target ticket / what those calls were expected to produce. Install and estimate sales are not part of it.
 function tScore(a,dept){
   const t=TGT[dept];
   if(a.mran+a.rran<STATUS_MIN){
@@ -1183,8 +1201,8 @@ function tScore(a,dept){
   }
   const exp=a.mran*t.em+a.rran*t.er; if(!(exp>0)) return null;
   const svc=a.msold*t.em/t.m + a.rsold*t.er/t.r;
-  a.svcScore=svc/exp; a.credit=INSTALL_CREDIT*Math.max(0,a.sold-svc);
-  return (svc+a.credit)/exp;
+  a.svcScore=svc/exp; a.credit=0;
+  return svc/exp;
 }
 const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 function tpd(s){ const a=s.split('-').map(Number); return new Date(a[0],a[1]-1,a[2],12); }
@@ -1224,11 +1242,14 @@ function showView(v){
   document.getElementById('view-huddle').style.display = v==='huddle' ? '' : 'none';
   document.getElementById('view-tech').style.display = v==='tech' ? '' : 'none';
   document.getElementById('view-hvac').style.display = v==='hvac' ? '' : 'none';
+  document.getElementById('view-plumb').style.display = v==='plumb' ? '' : 'none';
+  document.getElementById('tab-plumb').classList.toggle('on', v==='plumb');
   document.getElementById('tab-hvac').classList.toggle('on', v==='hvac');
   document.getElementById('hdr-huddle').style.display = v==='huddle' ? '' : 'none';
   document.getElementById('tab-huddle').classList.toggle('on', v==='huddle');
   document.getElementById('tab-tech').classList.toggle('on', v==='tech');
   if(v==='hvac'){ hLoad(); }
+  if(v==='plumb'){ pLoad(); }
   if(v==='tech'){ if(!T.anchor){ const d=new Date(); d.setDate(d.getDate()-1); T.anchor=tfd(d); } if(!T.rows) tLoad(); else tRender(); }
 }
 async function tLoad(force){
@@ -1252,9 +1273,9 @@ async function tLoad(force){
 }
 const tN=x=>+x||0;
 function tAgg(rows){
-  const a={mran:0,msold:0,rran:0,rsold:0,eran:0,esold:0,warr:0,gb:0,comp:0,sold:0,combo:0,t10r:0,t10s:0,t59r:0,t59s:0,t14r:0,t14s:0,ptr:0,pts:0};
+  const a={mran:0,msold:0,rran:0,rsold:0,eran:0,esold:0,warr:0,gb:0,comp:0,sold:0,combo:0,t10r:0,t10s:0,t59r:0,t59s:0,t14r:0,t14s:0,ptr:0,pts:0,estd:0,estk:0};
   rows.forEach(r=>{ a.mran+=tN(r[3]);a.msold+=tN(r[4]);a.rran+=tN(r[5]);a.rsold+=tN(r[6]);a.eran+=tN(r[7]);a.esold+=tN(r[8]);a.warr+=tN(r[9]);a.gb+=tN(r[10]);a.comp+=tN(r[11]);a.sold+=tN(r[12]);a.combo+=tN(r[13]);
-    a.t10r+=tN(r[14]);a.t10s+=tN(r[15]);a.t59r+=tN(r[16]);a.t59s+=tN(r[17]);a.t14r+=tN(r[18]);a.t14s+=tN(r[19]);a.ptr+=tN(r[20]);a.pts+=tN(r[21]); });
+    a.t10r+=tN(r[14]);a.t10s+=tN(r[15]);a.t59r+=tN(r[16]);a.t59s+=tN(r[17]);a.t14r+=tN(r[18]);a.t14s+=tN(r[19]);a.ptr+=tN(r[20]);a.pts+=tN(r[21]); if(r[22]!==undefined && r[22]!==null && r[22]!==''){ a.estd+=tN(r[22]); a.estk++; } });
   a.ran=a.mran+a.rran+a.eran; a.won=a.msold+a.rsold+a.esold; a.close=a.ran>0?a.won/a.ran:null; return a;
 }
 const tPct=(s,r)=> r>0 ? Math.round(s/r*100)+'%' : '—';
@@ -1272,14 +1293,14 @@ function tGroup(rows){
 }
 function tgLine(dept){
   const t=TGT[dept];
-  return '<div class="t-targets">2027 targets: Maintenance <b>'+Math.round(t.m*100)+'%</b> · Repair <b>'+Math.round(t.r*100)+'%</b> · Estimates at least <b>'+Math.round(t.e*100)+'%</b>'+(t.calls?' · about <b>'+t.calls+'</b> calls a month':'')+' &nbsp;(<span class="tg-ok">green</span> = at target, <span class="tg-lo">red</span> = below; needs '+MIN_JOBS+'+ calls)<br><b>Target score</b> = (maintenance + repair sales at the target ticket + 25% of all other dollars the tech sold, such as installs) divided by what the tech\'s maintenance and repair calls were expected to produce. Estimate-focused techs (under '+STATUS_MIN+' maintenance/repair calls) are scored on closing estimates at the minimum rate. <span class="tg-ok">Green</span> '+Math.round(GREEN_AT*100)+'%+, amber '+Math.round(RED_BELOW*100)+'–'+(Math.round(GREEN_AT*100)-1)+'%, <span class="tg-lo">red</span> under '+Math.round(RED_BELOW*100)+'%. Warranty techs have no standard.</div>';
+  return '<div class="t-targets">2027 targets: Maintenance <b>'+Math.round(t.m*100)+'%</b> · Repair <b>'+Math.round(t.r*100)+'%</b> · Estimates at least <b>'+Math.round(t.e*100)+'%</b>'+(t.calls?' · about <b>'+t.calls+'</b> calls a month':'')+' &nbsp;(<span class="tg-ok">green</span> = at target, <span class="tg-lo">red</span> = below; needs '+MIN_JOBS+'+ calls)<br><b>Target score</b> = (maintenance + repair sales at the target ticket) divided by what the tech\'s maintenance and repair calls were expected to produce. Estimate-focused techs (under '+STATUS_MIN+' maintenance/repair calls) are scored on closing estimates at the minimum rate. <span class="tg-ok">Green</span> '+Math.round(GREEN_AT*100)+'%+, amber '+Math.round(RED_BELOW*100)+'–'+(Math.round(GREEN_AT*100)-1)+'%, <span class="tg-lo">red</span> under '+Math.round(RED_BELOW*100)+'%. Warranty techs have no standard.</div>';
 }
 function scoreCell(x){
   if(x.nostd) return '<span class="pill gray">no standard</span><small>warranty</small>';
   if(x.score===null) return '<span class="pill na">—</span><small>needs '+STATUS_MIN+'+ maintenance/repair or estimate calls</small>';
   const c=x.score>=GREEN_AT?'hi':x.score<RED_BELOW?'lo':'amb';
   if(x.estOnly) return '<span class="pill '+c+'">'+Math.round(x.score*100)+'%</span><small>estimates '+Math.round(x.esold/x.eran*100)+'% vs '+Math.round(TGT[x.dept].e*100)+'%</small>';
-  return '<span class="pill '+c+'">'+Math.round(x.score*100)+'%</span><small>calls '+Math.round(x.svcScore*100)+'% + sales '+Math.round((x.score-x.svcScore)*100)+'%</small>';
+  return '<span class="pill '+c+'">'+Math.round(x.score*100)+'%</span><small>maintenance + repair</small>';
 }
 function tPanel(dept,list,prevBy,avg,tot){
   const TG=TGT[dept];
@@ -1353,6 +1374,13 @@ function tRender(){
 // ═══════════════ HVAC TAB ═══════════════
 // Yesterday vs goal (from Tech Daily) + today's board prediction (from Tech Today, filled each morning at 9:11).
 const EST_INSTALL_TICKET=21900;   // 2026 average HVAC install sold off an estimate call; estimate sales potential = estimates x 35% x this
+const PLUMB_FALLBACK=['Kai Oxford','Andy Williams','Marcos Mendez-Hernandez','Tyler Davis','Jason Esposito'];
+// Which department a tech belongs to, from the Tech Daily history (falls back to the plumbing roster, else HVAC).
+function boardDept(name){
+  const n=String(name||'').trim(); let d=null;
+  (T.rows||[]).forEach(r=>{ if(!d && r[1]===n && r[1]!==OTHER) d=tDept(r[2]); });
+  if(d) return d; return PLUMB_FALLBACK.indexOf(n)>=0?'Plumbing':'HVAC';
+}
 const H={date:null,today:null,board:null,boardErr:'',loading:false};
 function hDates(){ const s={}; (T.rows||[]).forEach(r=>{ if(r[1]!==OTHER && !isHidden(r[1]) && tDept(r[2])==='HVAC') s[r[0]]=1; }); return Object.keys(s).sort(); }
 // A report "day" is one date, except Saturday is reported together with the Friday before it (the Monday huddle convention).
@@ -1374,7 +1402,7 @@ async function hLoad(force){
   }catch(e){ H.yErr='Could not load yesterday\u2019s results ('+e.message+').'; }
   try{
     const r=await fetch(SCRIPT_URL+'?action=today'); const j=await r.json();
-    if(Array.isArray(j.rows)){ H.board=j.rows.filter(x=>!isHidden(x[1])); H.boardErr=''; }
+    if(Array.isArray(j.rows)){ H.board=j.rows.filter(x=>!isHidden(x[1]) && boardDept(x[1])==='HVAC'); H.boardErr=''; }
     else { H.board=null; H.boardErr='The Google Apps Script is the old version, so today\u2019s board can\u2019t load yet. Paste the newest Code.gs, then Deploy \u2192 New deployment, and update the link in this page.'; }
   }catch(e){ H.board=null; H.boardErr='Could not load today\u2019s board ('+e.message+').'; }
   const ds=hDates(); const today=tfd(new Date());
@@ -1383,8 +1411,8 @@ async function hLoad(force){
 }
 function hScoreDay(a){
   const t=TGT.HVAC, exp=a.mran*t.em+a.rran*t.er; if(!(exp>0)) return null;
-  const svc=a.msold*t.em/t.m+a.rsold*t.er/t.r;
-  return {exp:exp, score:(svc+INSTALL_CREDIT*Math.max(0,a.sold-svc))/exp, svcScore:svc/exp};
+  const svc=a.msold*t.em/t.m+a.rsold*t.er/t.r;      // maintenance + repair only, valued at the target ticket
+  return {exp:exp, svc:svc, score:svc/exp, over:svc-exp};
 }
 function hRender(){
   const t=TGT.HVAC, pc=x=>Math.round(x*100)+'%';
@@ -1401,42 +1429,50 @@ function hRender(){
   const wby=tGroup(wrows);
   Object.keys(wby).forEach(n=>{ if(!by[n]) by[n]={name:n,team:wby[n].team,rows:[]}; });
   Object.keys(by).forEach(n=>{ const a=tAgg(by[n].rows); a.name=n; a.team=by[n].team; a.nostd=noStandard(n,by[n].team); a.day=a.nostd?null:hScoreDay(a);
-    const w=wby[n]?tAgg(wby[n].rows):tAgg([]); a.wk=a.nostd?null:hScoreDay(w); if(a.wk) a.wk.over=a.wk.score*a.wk.exp-a.wk.exp; a.wkSold=w.sold; list.push(a); });
+    const w=wby[n]?tAgg(wby[n].rows):tAgg([]); a.w=w; a.wk=a.nostd?null:hScoreDay(w); a.svcSold=a.sold-a.estd; a.wkSvcSold=w.sold-w.estd; list.push(a); });
   list.sort((a,b)=> (b.day?b.day.score:(b.wk?b.wk.score-5:-9))-(a.day?a.day.score:(a.wk?a.wk.score-5:-9)));
   const wkLabel = wkStart ? (tPretty(wkStart)+' \u2013 '+tPretty(wkEnd)) : '';
-  let wkOver=0, wkGoal=0, wkSales=0; list.forEach(x=>{ if(x.wk){ wkOver+=x.wk.over; wkGoal+=x.wk.exp; } if(!x.nostd) wkSales+=x.wkSold; });
+  let wkOver=0, wkGoal=0, wkSvc=0, wkEst=0, goal=0, svcSold=0, estSold=0;
+  list.forEach(x=>{ if(x.nostd) return; if(x.wk){ wkOver+=x.wk.over; wkGoal+=x.wk.exp; } wkSvc+=x.wkSvcSold; wkEst+=x.w.estd; goal+=x.mran*t.em+x.rran*t.er; svcSold+=x.svcSold; estSold+=x.estd; });
   const ou=v=>{ const r=Math.round(v); return r<0?'($'+Math.abs(r).toLocaleString()+')':'+$'+r.toLocaleString(); };
-  let goal=0,sold=0;
-  list.forEach(x=>{ if(!x.nostd){ goal+=x.mran*t.em+x.rran*t.er; sold+=x.sold; } });
   const cell=(s,r,tg,nostd)=> r>0 ? '<b'+((!nostd&&r>=1)?(s/r>=tg?' class="tg-ok"':' class="tg-lo"'):'')+'>'+tPct(s,r)+'</b><small>'+s+' of '+r+'</small>' : '<span style="color:var(--muted)">\u2014</span>';
-  let h='<div class="t-card"><h3>Yesterday vs Goal <span class="dept-kpis">goal $ = maintenance calls \u00d7 '+tMoney(t.em)+' + repair calls \u00d7 '+tMoney(t.er)+'</span></h3><div class="t-targets">Close-rate targets: Maintenance <b>'+pc(t.m)+'</b> \u00b7 Repair <b>'+pc(t.r)+'</b> \u00b7 Estimates at least <b>'+pc(t.e)+'</b> (<span class="tg-ok">green</span> = at target, <span class="tg-lo">red</span> = below). Score also counts '+pc(INSTALL_CREDIT)+' of other dollars sold, such as installs. <b>7-day over/(under)</b> = the last 7 days\u2019 score dollars (calls sold at the target ticket + '+pc(INSTALL_CREDIT)+' of other sales) minus the same days\u2019 goal $, ending on the day shown. It rolls forward every day and never resets. <b>7-day sales $</b> is every dollar the tech sold in those 7 days (service, installs and estimates, counted in full). Warranty techs have no standard.</div><div class="t-wrap"><table class="tt"><tr><th class="rk">#</th><th style="text-align:left">Technician</th><th>Score</th><th>Maintenance</th><th>Repair</th><th>Estimates</th><th>Goal $</th><th>Sold $</th><th>7-day over/(under)<small style="display:block;text-transform:none;letter-spacing:0;font-weight:400">'+wkLabel+'</small></th><th>7-day sales $<small style="display:block;text-transform:none;letter-spacing:0;font-weight:400">all sales</small></th></tr>';
-  if(!list.length) h+='<tr><td colspan="10" class="t-empty">'+tEsc(H.yErr||'No HVAC results for this day.')+'</td></tr>';
+  const dash='<span style="color:var(--muted)">\u2014</span>';
+  let h='<div class="t-card"><h3>Service Score \u2013 Maintenance &amp; Repair <span class="dept-kpis">goal $ = maintenance calls \u00d7 '+tMoney(t.em)+' + repair calls \u00d7 '+tMoney(t.er)+'</span></h3><div class="t-targets">Close-rate targets: Maintenance <b>'+pc(t.m)+'</b> \u00b7 Repair <b>'+pc(t.r)+'</b> (<span class="tg-ok">green</span> = at target, <span class="tg-lo">red</span> = below). <b>Score</b> = maintenance and repair jobs sold, valued at the target ticket, divided by goal $. Estimates and install sales are measured separately below and do not change the score. <b>7-day over/(under)</b> = the last 7 days\u2019 score dollars minus the same days\u2019 goal $, ending on the day shown. It rolls forward every day and never resets. <b>Service sold $</b> is everything sold except estimates. Warranty techs have no standard.</div><div class="t-wrap"><table class="tt"><tr><th class="rk">#</th><th style="text-align:left">Technician</th><th>Score</th><th>Maintenance</th><th>Repair</th><th>Goal $</th><th>Service sold $</th><th>7-day over/(under)<small style="display:block;text-transform:none;letter-spacing:0;font-weight:400">'+wkLabel+'</small></th><th>7-day service sales $</th></tr>';
+  if(!list.length) h+='<tr><td colspan="9" class="t-empty">'+tEsc(H.yErr||'No HVAC results for this day.')+'</td></tr>';
   list.forEach((x,i)=>{
     let sc;
     if(x.nostd) sc='<span class="pill gray">no standard</span><small>warranty</small>';
     else if(!x.day) sc='<span class="pill na">\u2014</span><small>no maint/repair calls</small>';
-    else { const c=x.day.score>=GREEN_AT?'hi':x.day.score<RED_BELOW?'lo':'amb'; sc='<span class="pill '+c+'">'+Math.round(x.day.score*100)+'%</span><small>calls '+Math.round(x.day.svcScore*100)+'% + sales '+Math.round((x.day.score-x.day.svcScore)*100)+'%</small>'; }
+    else { const c=x.day.score>=GREEN_AT?'hi':x.day.score<RED_BELOW?'lo':'amb'; sc='<span class="pill '+c+'">'+Math.round(x.day.score*100)+'%</span><small>'+tMoney(x.day.svc)+' of '+tMoney(x.day.exp)+'</small>'; }
     const g=x.nostd?0:x.mran*t.em+x.rran*t.er;
-    h+='<tr><td class="rk">'+(i+1)+'</td><td class="nm">'+tEsc(x.name)+'<small>'+tEsc(x.team)+'</small></td><td>'+sc+'</td><td>'+cell(x.msold,x.mran,t.m,x.nostd)+'</td><td>'+cell(x.rsold,x.rran,t.r,x.nostd)+'</td><td>'+cell(x.esold,x.eran,t.e,x.nostd)+'</td><td>'+(x.nostd?'\u2014':tMoney(g))+'</td><td>'+tMoney(x.sold)+'</td><td>'+(x.wk?'<b class="'+(x.wk.over>=0?'tg-ok':'tg-lo')+'">'+ou(x.wk.over)+'</b><small>'+Math.round(x.wk.score*100)+'% of '+tMoney(x.wk.exp)+' goal</small>':'<span style="color:var(--muted)">\u2014</span>')+'</td><td class="big">'+tMoney(x.wkSold)+'</td></tr>';
+    h+='<tr><td class="rk">'+(i+1)+'</td><td class="nm">'+tEsc(x.name)+'<small>'+tEsc(x.team)+'</small></td><td>'+sc+'</td><td>'+cell(x.msold,x.mran,t.m,x.nostd)+'</td><td>'+cell(x.rsold,x.rran,t.r,x.nostd)+'</td><td>'+(x.nostd?'\u2014':tMoney(g))+'</td><td class="sg">'+tMoney(x.svcSold)+'</td><td>'+(x.wk?'<b class="'+(x.wk.over>=0?'tg-ok':'tg-lo')+'">'+ou(x.wk.over)+'</b><small>'+Math.round(x.wk.score*100)+'% of '+tMoney(x.wk.exp)+' goal</small>':dash)+'</td><td class="sg">'+tMoney(x.wkSvcSold)+'</td></tr>';
   });
-  h+='<tr class="tot"><td></td><td class="nm">HVAC total</td><td></td><td></td><td></td><td></td><td>'+tMoney(goal)+'</td><td>'+tMoney(sold)+'</td><td><b class="'+(wkOver>=0?'tg-ok':'tg-lo')+'">'+ou(wkOver)+'</b><small>'+tMoney(wkGoal)+' goal</small></td><td class="big">'+tMoney(wkSales)+'</td></tr></table></div></div>';
+  h+='<tr class="tot"><td></td><td class="nm">HVAC total</td><td></td><td></td><td></td><td>'+tMoney(goal)+'</td><td class="sg">'+tMoney(svcSold)+'</td><td><b class="'+(wkOver>=0?'tg-ok':'tg-lo')+'">'+ou(wkOver)+'</b><small>'+tMoney(wkGoal)+' goal</small></td><td class="sg">'+tMoney(wkSvc)+'</td></tr></table></div></div>';
+  // estimates / install sales, measured on their own
+  let eh='<div class="t-card"><h3>Estimates &amp; Install Sales <span class="dept-kpis">measured separately: close rate and sold $</span></h3><div class="t-targets">Target: close at least <b>'+pc(t.e)+'</b> of estimates (<span class="tg-ok">green</span> = at target, <span class="tg-lo">red</span> = below). <b>Sold $</b> is the dollars sold on estimate, follow-up and install calls, credited to the seller. Estimate dollars are tracked from Dec 4; earlier days show them inside service sold.</div><div class="t-wrap"><table class="tt"><tr><th class="rk">#</th><th style="text-align:left">Technician</th><th>Estimates (day)</th><th>Est sold $ (day)</th><th>7-day estimates<small style="display:block;text-transform:none;letter-spacing:0;font-weight:400">'+wkLabel+'</small></th><th>7-day est sold $</th></tr>';
+  const el=list.filter(x=>!x.nostd && (x.eran>0||x.esold>0||x.estd>0||x.w.eran>0||x.w.esold>0||x.w.estd>0)).sort((a,b)=>b.w.estd-a.w.estd);
+  if(!el.length) eh+='<tr><td colspan="6" class="t-empty">No estimate activity in this period.</td></tr>';
+  el.forEach((x,i)=>{ eh+='<tr><td class="rk">'+(i+1)+'</td><td class="nm">'+tEsc(x.name)+'<small>'+tEsc(x.team)+'</small></td><td>'+cell(x.esold,x.eran,t.e,false)+'</td><td class="sg">'+tMoney(x.estd)+'</td><td>'+cell(x.w.esold,x.w.eran,t.e,false)+'</td><td class="sg">'+tMoney(x.w.estd)+'</td></tr>'; });
+  if(el.length){ const se=k=>el.reduce((a,x)=>a+x.w[k],0), sd=k=>el.reduce((a,x)=>a+x[k],0); eh+='<tr class="tot"><td></td><td class="nm">HVAC total</td><td>'+cell(sd('esold'),sd('eran'),t.e,false)+'</td><td class="sg">'+tMoney(estSold)+'</td><td>'+cell(se('esold'),se('eran'),t.e,false)+'</td><td class="sg">'+tMoney(wkEst)+'</td></tr>'; }
+  eh+='</table></div></div>';
+  h+=eh;
   // today's board
   const bd=H.board||[]; const bdate=bd.length?bd[0][0]:null; let pred=0, jobs=0, estPot=0;
-  let b='<div class="t-card"><h3>Today\u2019s Board \u2013 Predicted <span class="dept-kpis">'+(bdate?('board as of this morning ('+tPretty(bdate)+')'):'')+'</span></h3><div class="t-targets">Predicted $ = maintenance jobs \u00d7 '+tMoney(t.em)+' ('+pc(t.m)+' close \u00d7 '+tMoney(t.em/t.m)+' ticket) + repair jobs \u00d7 '+tMoney(t.er)+' ('+pc(t.r)+' \u00d7 '+tMoney(t.er/t.r)+'). Estimate sales potential = estimates \u00d7 '+pc(t.e)+' \u00d7 '+tMoney(EST_INSTALL_TICKET)+' average install, shown separately because one sale swings it. Parts, install, warranty and go-back jobs are not predicted.</div><div class="t-wrap"><table class="tt"><tr><th class="rk">#</th><th style="text-align:left">Technician</th><th>Maintenance</th><th>Repair</th><th>Estimates</th><th>Jobs</th><th>Predicted $</th><th>Estimate potential</th></tr>';
+  let b='<div class="t-card"><h3>Today\u2019s Board \u2013 Predicted <span class="dept-kpis">'+(bdate?('board as of this morning ('+tPretty(bdate)+')'):'')+'</span></h3><div class="t-targets">Predicted $ = maintenance jobs \u00d7 '+tMoney(t.em)+' ('+pc(t.m)+' close \u00d7 '+tMoney(t.em/t.m)+' ticket) + repair jobs \u00d7 '+tMoney(t.er)+' ('+pc(t.r)+' \u00d7 '+tMoney(t.er/t.r)+'). Maintenance and repair only. Estimates (future install sales) are counted and valued separately: estimates \u00d7 '+pc(t.e)+' \u00d7 '+tMoney(EST_INSTALL_TICKET)+' average install, because one sale swings it. Parts, install, warranty and go-back jobs are not predicted.</div><div class="t-wrap"><table class="tt"><tr><th class="rk">#</th><th style="text-align:left">Technician</th><th>Maintenance</th><th>Repair</th><th>Estimates</th><th>Jobs</th><th>Predicted $</th><th>Estimate potential</th></tr>';
   if(!bd.length) b+='<tr><td colspan="8" class="t-empty">'+(H.boardErr?'<b style="color:var(--red)">'+tEsc(H.boardErr)+'</b>':'No board loaded yet \u2013 it is filled each weekday at 9:11 AM.')+'</td></tr>';
   const bl=bd.map(r=>({name:String(r[1]),m:tN(r[2]),r:tN(r[3]),e:tN(r[4]),tot:tN(r[7])})).sort((a,c)=>(c.m*t.em+c.r*t.er)-(a.m*t.em+a.r*t.er));
   bl.forEach((x,i)=>{
     const nostd=/warrant/i.test((by[x.name]&&by[x.name].team)||'')||/^joel guillen/i.test(x.name);
     const p=nostd?0:x.m*t.em+x.r*t.er, ep=nostd?0:x.e*t.e*EST_INSTALL_TICKET;
     pred+=p; estPot+=ep; jobs+=x.tot;
-    b+='<tr><td class="rk">'+(i+1)+'</td><td class="nm">'+tEsc(x.name)+(nostd?'<small>no standard</small>':'')+'</td><td>'+x.m+'</td><td>'+x.r+'</td><td>'+x.e+'</td><td>'+x.tot+'</td><td class="big">'+(nostd?'\u2014':tMoney(p))+'</td><td>'+(nostd?'\u2014':(x.e?tMoney(ep):'\u2014'))+'</td></tr>';
+    b+='<tr><td class="rk">'+(i+1)+'</td><td class="nm">'+tEsc(x.name)+(nostd?'<small>no standard</small>':'')+'</td><td>'+x.m+'</td><td>'+x.r+'</td><td>'+x.e+'</td><td>'+x.tot+'</td><td class="sg">'+(nostd?'\u2014':tMoney(p))+'</td><td>'+(nostd?'\u2014':(x.e?tMoney(ep):'\u2014'))+'</td></tr>';
   });
-  if(bl.length){ const sm=k=>bl.reduce((a,x)=>a+x[k],0); b+='<tr class="tot"><td></td><td class="nm">HVAC total</td><td>'+sm('m')+'</td><td>'+sm('r')+'</td><td>'+sm('e')+'</td><td>'+jobs+'</td><td>'+tMoney(pred)+'</td><td>'+tMoney(estPot)+'</td></tr>'; }
+  if(bl.length){ const sm=k=>bl.reduce((a,x)=>a+x[k],0); b+='<tr class="tot"><td></td><td class="nm">HVAC total</td><td>'+sm('m')+'</td><td>'+sm('r')+'</td><td>'+sm('e')+'</td><td>'+jobs+'</td><td class="sg">'+tMoney(pred)+'</td><td>'+tMoney(estPot)+'</td></tr>'; }
   b+='</table></div></div>';
-  H.x={dd:dd,dlab:dlab,ou:ou,wkLabel:wkLabel,wkOver:wkOver,wkGoal:wkGoal,wkSales:wkSales,list:list,goal:goal,sold:sold,bl:bl,pred:pred,estPot:estPot,jobs:jobs,by:by};
+  H.x={dd:dd,dlab:dlab,ou:ou,wkLabel:wkLabel,wkOver:wkOver,wkGoal:wkGoal,wkSvc:wkSvc,wkEst:wkEst,list:list,el:el,goal:goal,svcSold:svcSold,estSold:estSold,bl:bl,pred:pred,estPot:estPot,jobs:jobs,by:by};
   document.getElementById('h-panels').innerHTML=h+b+'<div class="t-card"><h3>Teams post preview <span class="dept-kpis">press \u201cCopy for Teams\u201d, then paste into the channel</span></h3><div id="h-teams" style="padding:1rem 1.1rem;font-size:0.95rem;line-height:1.5">'+hTeamsHtml()+'</div></div>';
   document.getElementById('hk-goal').textContent=tMoney(goal);
-  document.getElementById('hk-sold').textContent=tMoney(sold);
+  document.getElementById('hk-sold').textContent=tMoney(svcSold);
   document.getElementById('hk-jobs').textContent=jobs;
   document.getElementById('hk-pred').textContent=tMoney(pred);
 }
@@ -1449,24 +1485,31 @@ function hTeamsHtml(){
   const cs='border:1px solid #c8c8c8;padding:4px 8px;';
   const th=l=>'<th style="'+cs+'background:#f0f0f0;text-align:left">'+l+'</th>';
   const td=v=>'<td style="'+cs+'">'+v+'</td>';
+  const tg=v=>'<td style="'+cs+'color:#0F9B52;font-weight:bold">'+v+'</td>';
   let h='<p><b>HVAC Daily KPIs \u2013 results for '+dn+'</b></p>';
-  h+='<p><b>Yesterday vs goal</b> (goal = maintenance calls \u00d7 '+tMoney(t.em)+' + repair calls \u00d7 '+tMoney(t.er)+'; targets: maintenance '+pc(t.m)+' close, repair '+pc(t.r)+' close)</p>';
-  h+='<table style="border-collapse:collapse"><tr>'+th('Technician')+th('Score')+th('Maintenance')+th('Repair')+th('Estimates')+th('Goal $')+th('Sold $')+th('7-day over/(under) '+X.wkLabel)+th('7-day sales $')+'</tr>';
+  h+='<p><b>Service score \u2013 maintenance &amp; repair</b> (goal = maintenance calls \u00d7 '+tMoney(t.em)+' + repair calls \u00d7 '+tMoney(t.er)+'; targets: maintenance '+pc(t.m)+' close, repair '+pc(t.r)+' close)</p>';
+  h+='<table style="border-collapse:collapse"><tr>'+th('Technician')+th('Score')+th('Maintenance')+th('Repair')+th('Goal $')+th('Service sold $')+th('7-day over/(under) '+X.wkLabel)+th('7-day service sales $')+'</tr>';
   X.list.forEach(x=>{
     let sc;
     if(x.nostd) sc='no standard';
     else if(!x.day) sc='\u2014';
     else sc=(x.day.score>=GREEN_AT?'\ud83d\udfe2':x.day.score<RED_BELOW?'\ud83d\udd34':'\ud83d\udfe1')+' '+Math.round(x.day.score*100)+'%';
-    h+='<tr>'+td('<b>'+tEsc(x.name)+'</b>')+td(sc)+td(x.nostd?'\u2014':em(x.msold,x.mran,t.m))+td(x.nostd?'\u2014':em(x.rsold,x.rran,t.r))+td(x.nostd?'\u2014':em(x.esold,x.eran,t.e))+td(x.nostd?'\u2014':tMoney(x.mran*t.em+x.rran*t.er))+td(tMoney(x.sold))+td(x.wk?(x.wk.over>=0?'\ud83d\udfe2 ':'\ud83d\udd34 ')+X.ou(x.wk.over):'\u2014')+td(tMoney(x.wkSold))+'</tr>';
+    h+='<tr>'+td('<b>'+tEsc(x.name)+'</b>')+td(sc)+td(x.nostd?'\u2014':em(x.msold,x.mran,t.m))+td(x.nostd?'\u2014':em(x.rsold,x.rran,t.r))+td(x.nostd?'\u2014':tMoney(x.mran*t.em+x.rran*t.er))+tg(tMoney(x.svcSold))+td(x.wk?(x.wk.over>=0?'\ud83d\udfe2 ':'\ud83d\udd34 ')+X.ou(x.wk.over):'\u2014')+tg(tMoney(x.wkSvcSold))+'</tr>';
   });
-  h+='<tr>'+td('<b>HVAC total</b>')+td('')+td('')+td('')+td('')+td('<b>'+tMoney(X.goal)+'</b>')+td('<b>'+tMoney(X.sold)+'</b>')+td('<b>'+X.ou(X.wkOver)+'</b>')+td('<b>'+tMoney(X.wkSales)+'</b>')+'</tr></table>';
-  h+='<p style="margin-top:10px"><b>Today\u2019s board</b> \u2013 '+X.jobs+' jobs, predicted '+tMoney(X.pred)+(X.estPot>0?' (plus up to '+tMoney(X.estPot)+' estimate sales potential)':'')+'</p>';
+  h+='<tr>'+td('<b>HVAC total</b>')+td('')+td('')+td('')+td('<b>'+tMoney(X.goal)+'</b>')+tg('<b>'+tMoney(X.svcSold)+'</b>')+td('<b>'+X.ou(X.wkOver)+'</b>')+tg('<b>'+tMoney(X.wkSvc)+'</b>')+'</tr></table>';
+  if(X.el.length){
+    h+='<p style="margin-top:10px"><b>Estimates &amp; install sales</b> (target: close at least '+pc(t.e)+' of estimates)</p>';
+    h+='<table style="border-collapse:collapse"><tr>'+th('Technician')+th('Estimates (day)')+th('Est sold $ (day)')+th('7-day estimates')+th('7-day est sold $')+'</tr>';
+    X.el.forEach(x=>{ h+='<tr>'+td('<b>'+tEsc(x.name)+'</b>')+td(em(x.esold,x.eran,t.e))+tg(tMoney(x.estd))+td(em(x.w.esold,x.w.eran,t.e))+tg(tMoney(x.w.estd))+'</tr>'; });
+    h+='<tr>'+td('<b>HVAC total</b>')+td('')+tg('<b>'+tMoney(X.estSold)+'</b>')+td('')+tg('<b>'+tMoney(X.wkEst)+'</b>')+'</tr></table>';
+  }
+  h+='<p style="margin-top:10px"><b>Today\u2019s board</b> \u2013 '+X.jobs+' jobs, predicted '+tMoney(X.pred)+' maintenance and repair'+(X.estPot>0?' (estimates are separate: up to '+tMoney(X.estPot)+' potential install sales)':'')+'</p>';
   if(X.bl.length){
     h+='<table style="border-collapse:collapse"><tr>'+th('Technician')+th('Maintenance')+th('Repair')+th('Estimates')+th('Predicted $')+'</tr>';
-    X.bl.forEach(x=>{ const ns=/^joel guillen/i.test(x.name)||/warrant/i.test((X.by[x.name]&&X.by[x.name].team)||''); h+='<tr>'+td('<b>'+tEsc(x.name)+'</b>')+td(x.m)+td(x.r)+td(x.e)+td(ns?'\u2014':tMoney(x.m*t.em+x.r*t.er))+'</tr>'; });
+    X.bl.forEach(x=>{ const ns=/^joel guillen/i.test(x.name)||/warrant/i.test((X.by[x.name]&&X.by[x.name].team)||''); h+='<tr>'+td('<b>'+tEsc(x.name)+'</b>')+td(x.m)+td(x.r)+td(x.e)+tg(ns?'\u2014':tMoney(x.m*t.em+x.r*t.er))+'</tr>'; });
     h+='</table>';
   }
-  h+='<p style="margin-top:10px;color:#666"><i>Score also counts '+pc(INSTALL_CREDIT)+' of other dollars sold, such as installs. \ud83d\udfe2 100%+ \u00b7 \ud83d\udfe1 '+Math.round(RED_BELOW*100)+'\u2013'+(Math.round(GREEN_AT*100)-1)+'% \u00b7 \ud83d\udd34 under '+Math.round(RED_BELOW*100)+'%. Predicted $ = maintenance \u00d7 '+tMoney(t.em)+' + repair \u00d7 '+tMoney(t.er)+'.</i></p>';
+  h+='<p style="margin-top:10px;color:#666"><i>Score = maintenance and repair only. \ud83d\udfe2 100%+ \u00b7 \ud83d\udfe1 '+Math.round(RED_BELOW*100)+'\u2013'+(Math.round(GREEN_AT*100)-1)+'% \u00b7 \ud83d\udd34 under '+Math.round(RED_BELOW*100)+'%. Predicted $ = maintenance \u00d7 '+tMoney(t.em)+' + repair \u00d7 '+tMoney(t.er)+'.</i></p>';
   return h;
 }
 async function hCopy(){
@@ -1484,6 +1527,155 @@ async function hCopy(){
   st.textContent = ok ? '\u2713 Copied \u2013 paste it into Teams' : 'Could not copy automatically \u2013 select the preview below and copy it.';
   setTimeout(()=>{ if(st.textContent.charAt(0)==='\u2713'||st.textContent.charAt(0)==='C') st.textContent=''; },6000);
 }
+
+// ═══════════════ PLUMBING TAB (same layout as HVAC) ═══════════════
+const P={date:null,today:null,board:null,boardErr:'',loading:false};
+function pDates(){ const s={}; (T.rows||[]).forEach(r=>{ if(r[1]!==OTHER && !isHidden(r[1]) && tDept(r[2])==='Plumbing') s[r[0]]=1; }); return Object.keys(s).sort(); }
+// A report "day" is one date, except Saturday is reported together with the Friday before it (the Monday huddle convention).
+function pGroupOf(dd){ if(!dd) return []; const d=tpd(dd); if(d.getDay()===6){ const fri=tAdd(dd,-1); if(pDates().indexOf(fri)>=0) return [fri,dd]; } return [dd]; }
+function pNav(dir){
+  const ds=pDates().filter(d=>pGroupOf(d)[pGroupOf(d).length-1]===d);   // one entry per report day (Fri+Sat counts once, keyed by Saturday)
+  let i=ds.indexOf(P.date); if(i<0) i=ds.length-1; i=Math.max(0,Math.min(ds.length-1,i+dir)); P.date=ds[i]; pRender();
+}
+async function pLoad(force){
+  if(P.loading) return; P.loading=true;
+  const st=document.getElementById('p-status'); st.textContent='Loading…';
+  try{
+    if(!T.rows || force){
+      const to=new Date(); const from=new Date(); from.setDate(from.getDate()-60);
+      const r=await fetch(SCRIPT_URL+'?action=techs&from='+tfd(from)+'&to='+tfd(to)); const j=await r.json();
+      if(!Array.isArray(j.rows)) throw new Error('techs feed unavailable');
+      T.rows=j.rows.filter(x=>!isHidden(x[1]));
+    }
+  }catch(e){ P.yErr='Could not load yesterday\u2019s results ('+e.message+').'; }
+  try{
+    const r=await fetch(SCRIPT_URL+'?action=today'); const j=await r.json();
+    if(Array.isArray(j.rows)){ P.board=j.rows.filter(x=>!isHidden(x[1]) && boardDept(x[1])==='Plumbing'); P.boardErr=''; }
+    else { P.board=null; P.boardErr='The Google Apps Script is the old version, so today\u2019s board can\u2019t load yet. Paste the newest Code.gs, then Deploy \u2192 New deployment, and update the link in this page.'; }
+  }catch(e){ P.board=null; P.boardErr='Could not load today\u2019s board ('+e.message+').'; }
+  const ds=pDates(); const today=tfd(new Date());
+  if(!P.date || ds.indexOf(P.date)<0){ const prev=ds.filter(d=>d<today); P.date=prev.length?prev[prev.length-1]:(ds[ds.length-1]||null); }
+  st.textContent=''; P.loading=false; pRender();
+}
+function pScoreDay(a){
+  const t=TGT.Plumbing, exp=a.mran*t.em+a.rran*t.er; if(!(exp>0)) return null;
+  const svc=a.msold*t.em/t.m+a.rsold*t.er/t.r;      // maintenance + repair only, valued at the target ticket
+  return {exp:exp, svc:svc, score:svc/exp, over:svc-exp};
+}
+function pRender(){
+  const t=TGT.Plumbing, pc=x=>Math.round(x*100)+'%';
+  const lab=document.getElementById('p-label');
+  const dd=P.date;
+  const grp=pGroupOf(dd), DN=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+  const dlab = grp.length>1 ? (DN[tpd(grp[0]).getDay()]+' '+tPretty(grp[0])+' + '+DN[tpd(grp[1]).getDay()]+' '+tPretty(grp[1])) : (dd?DN[tpd(dd).getDay()]+' '+tPretty(dd):'');
+  lab.textContent = dd ? ('Yesterday\u2019s results: '+dlab+', '+tpd(dd).getFullYear()) : 'No results yet';
+  const rows=(T.rows||[]).filter(r=>grp.indexOf(r[0])>=0 && r[1]!==OTHER && !isHidden(r[1]) && tDept(r[2])==='Plumbing');
+  const by=tGroup(rows); const list=[];
+  // rolling 7 days ending on the last report day (Sundays have no work, so this is the last 6 worked days)
+  const wkEnd=grp.length?grp[grp.length-1]:null, wkStart=wkEnd?tAdd(wkEnd,-6):null;
+  const wrows=(T.rows||[]).filter(r=>wkStart && r[0]>=wkStart && r[0]<=wkEnd && r[1]!==OTHER && !isHidden(r[1]) && tDept(r[2])==='Plumbing');
+  const wby=tGroup(wrows);
+  Object.keys(wby).forEach(n=>{ if(!by[n]) by[n]={name:n,team:wby[n].team,rows:[]}; });
+  Object.keys(by).forEach(n=>{ const a=tAgg(by[n].rows); a.name=n; a.team=by[n].team; a.nostd=noStandard(n,by[n].team); a.day=a.nostd?null:pScoreDay(a);
+    const w=wby[n]?tAgg(wby[n].rows):tAgg([]); a.w=w; a.wk=a.nostd?null:pScoreDay(w); a.svcSold=a.sold-a.estd; a.wkSvcSold=w.sold-w.estd; list.push(a); });
+  list.sort((a,b)=> (b.day?b.day.score:(b.wk?b.wk.score-5:-9))-(a.day?a.day.score:(a.wk?a.wk.score-5:-9)));
+  const wkLabel = wkStart ? (tPretty(wkStart)+' \u2013 '+tPretty(wkEnd)) : '';
+  let wkOver=0, wkGoal=0, wkSvc=0, wkEst=0, goal=0, svcSold=0, estSold=0;
+  list.forEach(x=>{ if(x.nostd) return; if(x.wk){ wkOver+=x.wk.over; wkGoal+=x.wk.exp; } wkSvc+=x.wkSvcSold; wkEst+=x.w.estd; goal+=x.mran*t.em+x.rran*t.er; svcSold+=x.svcSold; estSold+=x.estd; });
+  const ou=v=>{ const r=Math.round(v); return r<0?'($'+Math.abs(r).toLocaleString()+')':'+$'+r.toLocaleString(); };
+  const cell=(s,r,tg,nostd)=> r>0 ? '<b'+((!nostd&&r>=1)?(s/r>=tg?' class="tg-ok"':' class="tg-lo"'):'')+'>'+tPct(s,r)+'</b><small>'+s+' of '+r+'</small>' : '<span style="color:var(--muted)">\u2014</span>';
+  const dash='<span style="color:var(--muted)">\u2014</span>';
+  let h='<div class="t-card"><h3>Service Score \u2013 Maintenance &amp; Repair <span class="dept-kpis">goal $ = maintenance calls \u00d7 '+tMoney(t.em)+' + repair calls \u00d7 '+tMoney(t.er)+'</span></h3><div class="t-targets">Close-rate targets: Maintenance <b>'+pc(t.m)+'</b> \u00b7 Repair <b>'+pc(t.r)+'</b> (<span class="tg-ok">green</span> = at target, <span class="tg-lo">red</span> = below). <b>Score</b> = maintenance and repair jobs sold, valued at the target ticket, divided by goal $. Estimates and install sales are measured separately below and do not change the score. <b>7-day over/(under)</b> = the last 7 days\u2019 score dollars minus the same days\u2019 goal $, ending on the day shown. It rolls forward every day and never resets. <b>Service sold $</b> is everything sold except estimates. Warranty techs have no standard.</div><div class="t-wrap"><table class="tt"><tr><th class="rk">#</th><th style="text-align:left">Technician</th><th>Score</th><th>Maintenance</th><th>Repair</th><th>Goal $</th><th>Service sold $</th><th>7-day over/(under)<small style="display:block;text-transform:none;letter-spacing:0;font-weight:400">'+wkLabel+'</small></th><th>7-day service sales $</th></tr>';
+  if(!list.length) h+='<tr><td colspan="9" class="t-empty">'+tEsc(P.yErr||'No Plumbing results for this day.')+'</td></tr>';
+  list.forEach((x,i)=>{
+    let sc;
+    if(x.nostd) sc='<span class="pill gray">no standard</span><small>warranty</small>';
+    else if(!x.day) sc='<span class="pill na">\u2014</span><small>no maint/repair calls</small>';
+    else { const c=x.day.score>=GREEN_AT?'hi':x.day.score<RED_BELOW?'lo':'amb'; sc='<span class="pill '+c+'">'+Math.round(x.day.score*100)+'%</span><small>'+tMoney(x.day.svc)+' of '+tMoney(x.day.exp)+'</small>'; }
+    const g=x.nostd?0:x.mran*t.em+x.rran*t.er;
+    h+='<tr><td class="rk">'+(i+1)+'</td><td class="nm">'+tEsc(x.name)+'<small>'+tEsc(x.team)+'</small></td><td>'+sc+'</td><td>'+cell(x.msold,x.mran,t.m,x.nostd)+'</td><td>'+cell(x.rsold,x.rran,t.r,x.nostd)+'</td><td>'+(x.nostd?'\u2014':tMoney(g))+'</td><td class="sg">'+tMoney(x.svcSold)+'</td><td>'+(x.wk?'<b class="'+(x.wk.over>=0?'tg-ok':'tg-lo')+'">'+ou(x.wk.over)+'</b><small>'+Math.round(x.wk.score*100)+'% of '+tMoney(x.wk.exp)+' goal</small>':dash)+'</td><td class="sg">'+tMoney(x.wkSvcSold)+'</td></tr>';
+  });
+  h+='<tr class="tot"><td></td><td class="nm">Plumbing total</td><td></td><td></td><td></td><td>'+tMoney(goal)+'</td><td class="sg">'+tMoney(svcSold)+'</td><td><b class="'+(wkOver>=0?'tg-ok':'tg-lo')+'">'+ou(wkOver)+'</b><small>'+tMoney(wkGoal)+' goal</small></td><td class="sg">'+tMoney(wkSvc)+'</td></tr></table></div></div>';
+  // estimates / install sales, measured on their own
+  let eh='<div class="t-card"><h3>Estimates &amp; Install Sales <span class="dept-kpis">measured separately: close rate and sold $</span></h3><div class="t-targets">Target: close at least <b>'+pc(t.e)+'</b> of estimates (<span class="tg-ok">green</span> = at target, <span class="tg-lo">red</span> = below). <b>Sold $</b> is the dollars sold on estimate, follow-up and install calls, credited to the seller. Estimate dollars are tracked from Dec 4; earlier days show them inside service sold.</div><div class="t-wrap"><table class="tt"><tr><th class="rk">#</th><th style="text-align:left">Technician</th><th>Estimates (day)</th><th>Est sold $ (day)</th><th>7-day estimates<small style="display:block;text-transform:none;letter-spacing:0;font-weight:400">'+wkLabel+'</small></th><th>7-day est sold $</th></tr>';
+  const el=list.filter(x=>!x.nostd && (x.eran>0||x.esold>0||x.estd>0||x.w.eran>0||x.w.esold>0||x.w.estd>0)).sort((a,b)=>b.w.estd-a.w.estd);
+  if(!el.length) eh+='<tr><td colspan="6" class="t-empty">No estimate activity in this period.</td></tr>';
+  el.forEach((x,i)=>{ eh+='<tr><td class="rk">'+(i+1)+'</td><td class="nm">'+tEsc(x.name)+'<small>'+tEsc(x.team)+'</small></td><td>'+cell(x.esold,x.eran,t.e,false)+'</td><td class="sg">'+tMoney(x.estd)+'</td><td>'+cell(x.w.esold,x.w.eran,t.e,false)+'</td><td class="sg">'+tMoney(x.w.estd)+'</td></tr>'; });
+  if(el.length){ const se=k=>el.reduce((a,x)=>a+x.w[k],0), sd=k=>el.reduce((a,x)=>a+x[k],0); eh+='<tr class="tot"><td></td><td class="nm">Plumbing total</td><td>'+cell(sd('esold'),sd('eran'),t.e,false)+'</td><td class="sg">'+tMoney(estSold)+'</td><td>'+cell(se('esold'),se('eran'),t.e,false)+'</td><td class="sg">'+tMoney(wkEst)+'</td></tr>'; }
+  eh+='</table></div></div>';
+  h+=eh;
+  // today's board
+  const bd=P.board||[]; const bdate=bd.length?bd[0][0]:null; let pred=0, jobs=0, estPot=0;
+  let b='<div class="t-card"><h3>Today\u2019s Board \u2013 Predicted <span class="dept-kpis">'+(bdate?('board as of this morning ('+tPretty(bdate)+')'):'')+'</span></h3><div class="t-targets">Predicted $ = maintenance jobs \u00d7 '+tMoney(t.em)+' ('+pc(t.m)+' close \u00d7 '+tMoney(t.em/t.m)+' ticket) + repair jobs \u00d7 '+tMoney(t.er)+' ('+pc(t.r)+' \u00d7 '+tMoney(t.er/t.r)+'). Maintenance and repair only. Estimates are counted but not given a dollar value (plumbing estimate sales vary too much); the close-rate target is '+pc(t.e)+'. Parts, install, warranty and go-back jobs are not predicted.</div><div class="t-wrap"><table class="tt"><tr><th class="rk">#</th><th style="text-align:left">Technician</th><th>Maintenance</th><th>Repair</th><th>Estimates</th><th>Jobs</th><th>Predicted $</th></tr>';
+  if(!bd.length) b+='<tr><td colspan="7" class="t-empty">'+(P.boardErr?'<b style="color:var(--red)">'+tEsc(P.boardErr)+'</b>':'No board loaded yet \u2013 it is filled each weekday at 9:11 AM.')+'</td></tr>';
+  const bl=bd.map(r=>({name:String(r[1]),m:tN(r[2]),r:tN(r[3]),e:tN(r[4]),tot:tN(r[7])})).sort((a,c)=>(c.m*t.em+c.r*t.er)-(a.m*t.em+a.r*t.er));
+  bl.forEach((x,i)=>{
+    const nostd=/warrant/i.test((by[x.name]&&by[x.name].team)||'')||false;
+    const p=nostd?0:x.m*t.em+x.r*t.er, ep=0;
+    pred+=p; estPot+=ep; jobs+=x.tot;
+    b+='<tr><td class="rk">'+(i+1)+'</td><td class="nm">'+tEsc(x.name)+(nostd?'<small>no standard</small>':'')+'</td><td>'+x.m+'</td><td>'+x.r+'</td><td>'+x.e+'</td><td>'+x.tot+'</td><td class="sg">'+(nostd?'\u2014':tMoney(p))+'</td></tr>';
+  });
+  if(bl.length){ const sm=k=>bl.reduce((a,x)=>a+x[k],0); b+='<tr class="tot"><td></td><td class="nm">Plumbing total</td><td>'+sm('m')+'</td><td>'+sm('r')+'</td><td>'+sm('e')+'</td><td>'+jobs+'</td><td class="sg">'+tMoney(pred)+'</td></tr>'; }
+  b+='</table></div></div>';
+  P.x={dd:dd,dlab:dlab,ou:ou,wkLabel:wkLabel,wkOver:wkOver,wkGoal:wkGoal,wkSvc:wkSvc,wkEst:wkEst,list:list,el:el,goal:goal,svcSold:svcSold,estSold:estSold,bl:bl,pred:pred,estPot:estPot,jobs:jobs,by:by};
+  document.getElementById('p-panels').innerHTML=h+b+'<div class="t-card"><h3>Teams post preview <span class="dept-kpis">press \u201cCopy for Teams\u201d, then paste into the channel</span></h3><div id="p-teams" style="padding:1rem 1.1rem;font-size:0.95rem;line-height:1.5">'+pTeamsHtml()+'</div></div>';
+  document.getElementById('pk-goal').textContent=tMoney(goal);
+  document.getElementById('pk-sold').textContent=tMoney(svcSold);
+  document.getElementById('pk-jobs').textContent=jobs;
+  document.getElementById('pk-pred').textContent=tMoney(pred);
+}
+
+function pTeamsHtml(){
+  const X=P.x; if(!X||!X.dd) return '<i>No results to export yet.</i>';
+  const t=TGT.Plumbing, pc=x=>Math.round(x*100)+'%';
+  const dn=X.dlab;
+  const em=(s,r,tg)=> r>0 ? (s/r>=tg?'\ud83d\udfe2':'\ud83d\udd34')+' '+s+'/'+r+' ('+pc(s/r)+')' : '\u2014';
+  const cs='border:1px solid #c8c8c8;padding:4px 8px;';
+  const th=l=>'<th style="'+cs+'background:#f0f0f0;text-align:left">'+l+'</th>';
+  const td=v=>'<td style="'+cs+'">'+v+'</td>';
+  const tg=v=>'<td style="'+cs+'color:#0F9B52;font-weight:bold">'+v+'</td>';
+  let h='<p><b>Plumbing Daily KPIs \u2013 results for '+dn+'</b></p>';
+  h+='<p><b>Service score \u2013 maintenance &amp; repair</b> (goal = maintenance calls \u00d7 '+tMoney(t.em)+' + repair calls \u00d7 '+tMoney(t.er)+'; targets: maintenance '+pc(t.m)+' close, repair '+pc(t.r)+' close)</p>';
+  h+='<table style="border-collapse:collapse"><tr>'+th('Technician')+th('Score')+th('Maintenance')+th('Repair')+th('Goal $')+th('Service sold $')+th('7-day over/(under) '+X.wkLabel)+th('7-day service sales $')+'</tr>';
+  X.list.forEach(x=>{
+    let sc;
+    if(x.nostd) sc='no standard';
+    else if(!x.day) sc='\u2014';
+    else sc=(x.day.score>=GREEN_AT?'\ud83d\udfe2':x.day.score<RED_BELOW?'\ud83d\udd34':'\ud83d\udfe1')+' '+Math.round(x.day.score*100)+'%';
+    h+='<tr>'+td('<b>'+tEsc(x.name)+'</b>')+td(sc)+td(x.nostd?'\u2014':em(x.msold,x.mran,t.m))+td(x.nostd?'\u2014':em(x.rsold,x.rran,t.r))+td(x.nostd?'\u2014':tMoney(x.mran*t.em+x.rran*t.er))+tg(tMoney(x.svcSold))+td(x.wk?(x.wk.over>=0?'\ud83d\udfe2 ':'\ud83d\udd34 ')+X.ou(x.wk.over):'\u2014')+tg(tMoney(x.wkSvcSold))+'</tr>';
+  });
+  h+='<tr>'+td('<b>Plumbing total</b>')+td('')+td('')+td('')+td('<b>'+tMoney(X.goal)+'</b>')+tg('<b>'+tMoney(X.svcSold)+'</b>')+td('<b>'+X.ou(X.wkOver)+'</b>')+tg('<b>'+tMoney(X.wkSvc)+'</b>')+'</tr></table>';
+  if(X.el.length){
+    h+='<p style="margin-top:10px"><b>Estimates &amp; install sales</b> (target: close at least '+pc(t.e)+' of estimates)</p>';
+    h+='<table style="border-collapse:collapse"><tr>'+th('Technician')+th('Estimates (day)')+th('Est sold $ (day)')+th('7-day estimates')+th('7-day est sold $')+'</tr>';
+    X.el.forEach(x=>{ h+='<tr>'+td('<b>'+tEsc(x.name)+'</b>')+td(em(x.esold,x.eran,t.e))+tg(tMoney(x.estd))+td(em(x.w.esold,x.w.eran,t.e))+tg(tMoney(x.w.estd))+'</tr>'; });
+    h+='<tr>'+td('<b>Plumbing total</b>')+td('')+tg('<b>'+tMoney(X.estSold)+'</b>')+td('')+tg('<b>'+tMoney(X.wkEst)+'</b>')+'</tr></table>';
+  }
+  h+='<p style="margin-top:10px"><b>Today\u2019s board</b> \u2013 '+X.jobs+' jobs, predicted '+tMoney(X.pred)+' maintenance and repair'+(X.estPot>0?' (estimates are separate: up to '+tMoney(X.estPot)+' potential install sales)':'')+'</p>';
+  if(X.bl.length){
+    h+='<table style="border-collapse:collapse"><tr>'+th('Technician')+th('Maintenance')+th('Repair')+th('Estimates')+th('Predicted $')+'</tr>';
+    X.bl.forEach(x=>{ const ns=false||/warrant/i.test((X.by[x.name]&&X.by[x.name].team)||''); h+='<tr>'+td('<b>'+tEsc(x.name)+'</b>')+td(x.m)+td(x.r)+td(x.e)+tg(ns?'\u2014':tMoney(x.m*t.em+x.r*t.er))+'</tr>'; });
+    h+='</table>';
+  }
+  h+='<p style="margin-top:10px;color:#666"><i>Score = maintenance and repair only. \ud83d\udfe2 100%+ \u00b7 \ud83d\udfe1 '+Math.round(RED_BELOW*100)+'\u2013'+(Math.round(GREEN_AT*100)-1)+'% \u00b7 \ud83d\udd34 under '+Math.round(RED_BELOW*100)+'%. Predicted $ = maintenance \u00d7 '+tMoney(t.em)+' + repair \u00d7 '+tMoney(t.er)+'.</i></p>';
+  return h;
+}
+async function pCopy(){
+  const el=document.getElementById('p-teams'); if(!el) return;
+  const st=document.getElementById('p-status'); let ok=false;
+  try{
+    const html=el.innerHTML, text=el.innerText;
+    if(navigator.clipboard && window.ClipboardItem){
+      await navigator.clipboard.write([new ClipboardItem({'text/html':new Blob([html],{type:'text/html'}),'text/plain':new Blob([text],{type:'text/plain'})})]); ok=true;
+    }
+  }catch(e){}
+  if(!ok){
+    try{ const r=document.createRange(); r.selectNodeContents(el); const sel=window.getSelection(); sel.removeAllRanges(); sel.addRange(r); ok=document.execCommand('copy'); sel.removeAllRanges(); }catch(e){}
+  }
+  st.textContent = ok ? '\u2713 Copied \u2013 paste it into Teams' : 'Could not copy automatically \u2013 select the preview below and copy it.';
+  setTimeout(()=>{ if(st.textContent.charAt(0)==='\u2713'||st.textContent.charAt(0)==='C') st.textContent=''; },6000);
+}
+
 
 function tSort(k){ if(T.sort===k) T.dir*=-1; else { T.sort=k; T.dir=-1; } tRender(); }
 function tBucket(d){ if(T.mode==='day') return d; if(T.mode==='month') return d.slice(0,7); return tWeekStart(d); }
